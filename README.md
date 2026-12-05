@@ -21,7 +21,7 @@ open never mentions the desk. To move the desk somewhere else, rename the
 A client's link is the booking number plus ten random characters:
 
 ```
-https://namasteproduction.com/b/NPS-251210-01-k7f3p9qx
+https://www.namasteproductionstudio.com/b/NPS-251210-01-k7f3p9qx
 ```
 
 The booking numbers run in order, so the token is what stops someone trying a
@@ -116,12 +116,18 @@ backend to host.
    `DATABASE_URL`, `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`,
    `CLOUDINARY_API_SECRET`, `CLOUDINARY_FOLDER`,
    `NEXT_PUBLIC_ADMIN_PATH=/xyz`,
-   `NEXT_PUBLIC_SITE_URL=https://namasteproduction.com`.
+   `NEXT_PUBLIC_SITE_URL=https://www.namasteproductionstudio.com`.
 3. Deploy, then run `npm run db:migrate` and `npm run db:seed` once against the
    production database (from your machine, with the production `DATABASE_URL`).
 
 `NEXT_PUBLIC_SITE_URL` is the site root, with no path — every client link in a
-WhatsApp message is built from it, as `<site>/b/<link>`.
+WhatsApp message is built from it, as `<site>/b/<link>`. Use the host the site
+actually settles on: `namasteproductionstudio.com` redirects to the `www` form,
+so the `www` one is the right value. Getting it wrong sends clients to a page
+that does not exist.
+
+It is read when the app is **built**, not when it runs, so changing it in Vercel
+does nothing to the live site until you redeploy.
 
 Note: Vercel's Hobby plan is for non-commercial use, so a live booking desk
 belongs on a paid plan.
