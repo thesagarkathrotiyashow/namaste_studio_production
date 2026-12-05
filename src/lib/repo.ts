@@ -388,6 +388,15 @@ export async function createLoginCode(
               values (${id}, ${adminId}, ${codeHash}, ${now}, ${now + ttlMs})`;
 }
 
+/** The code this admin is already waiting on, if it is still alive. Used to
+    stop a second email going out the moment someone taps the button twice. */
+export async function getLiveLoginCode(adminId: string): Promise<LoginCode | null> {
+  const rows = (await sql()`select * from login_codes
+                            where admin_id = ${adminId} and expires_at > ${Date.now()}
+                            order by created_at desc limit 1`) as LoginCodeRow[];
+  return rows.length ? toLoginCode(rows[0]) : null;
+}
+
 export async function getLoginCode(id: string): Promise<LoginCode | null> {
   const rows = (await sql()`select * from login_codes where id = ${id}`) as LoginCodeRow[];
   return rows.length ? toLoginCode(rows[0]) : null;

@@ -47,3 +47,5 @@ if (existing.length) {
 // reads Settings, so there is nothing to insert here.
 
 console.log('\nDone. Sign in at ' + (process.env.NEXT_PUBLIC_ADMIN_PATH || '/xyz') + '/login');
+console.log('A super admin signs in with the code emailed to them, not this password.');
+console.log('The password is only the way back in if the mailbox is ever not set up.');

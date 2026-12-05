@@ -8,13 +8,16 @@ import {
 } from '@/lib/login-code';
 
 /**
- * Step two of a super admin signing in: the code that was emailed.
+ * The second half of a super admin signing in: the code that was emailed.
  *
  * POST { pending, code }   — check it and start the session
  * POST { pending, again }  — send a new code to the same address
  *
  * `pending` on its own is worth nothing: it names the attempt, and the code
- * only ever goes to the address on the account.
+ * only ever goes to the address on the account. An attempt that was never
+ * real — the id handed out when an unknown address was typed — is refused in
+ * exactly the same words as one that has run out, so neither says whether the
+ * address exists.
  */
 export async function POST(req: Request) {
   try {
@@ -22,7 +25,7 @@ export async function POST(req: Request) {
     if (!pending) return bad('Start again from the sign-in screen.', 400);
 
     const row = await getLoginCode(pending);
-    const stale = 'That code has expired. Please sign in again.';
+    const stale = 'That code has run out. Ask for a new one.';
     if (!row) return bad(stale, 410);
     if (row.expiresAt < Date.now()) {
       await deleteLoginCode(pending);
@@ -38,7 +41,7 @@ export async function POST(req: Request) {
     /* ---- send another one ---- */
     if (again) {
       if (row.sends >= MAX_SENDS) {
-        return bad('We have sent that code a few times already. Please sign in again.', 429);
+        return bad('We have sent that code a few times already. Please start again.', 429);
       }
       const fresh = newCode();
       await replaceLoginCode(pending, await hashCode(fresh), CODE_TTL);
@@ -57,7 +60,7 @@ export async function POST(req: Request) {
 
     if (row.tries >= MAX_TRIES) {
       await deleteLoginCode(pending);
-      return bad('Too many wrong codes. Please sign in again.', 429);
+      return bad('Too many wrong codes. Please start again.', 429);
     }
 
     if (!(await checkCode(typed, row.codeHash))) {
@@ -65,7 +68,7 @@ export async function POST(req: Request) {
       const left = MAX_TRIES - row.tries - 1;
       if (left <= 0) {
         await deleteLoginCode(pending);
-        return bad('Too many wrong codes. Please sign in again.', 429);
+        return bad('Too many wrong codes. Please start again.', 429);
       }
       return bad(
         left === 1 ? 'That code is wrong. One more try.' : `That code is wrong. ${left} tries left.`,

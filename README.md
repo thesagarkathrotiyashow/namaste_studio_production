@@ -87,20 +87,28 @@ recording cash, prices, add-ons, promo codes, data delivery.
 The UPI fields are locked in the browser *and* ignored by the server for an
 admin, so the payment accounts cannot be changed by anyone but a super admin.
 
-### A super admin also types a code
+### Two ways in
 
-Because a super admin can move the payment accounts and hand out access, their
-password alone is not enough. After it, a six-digit code goes to the address on
-their account, and they type that in to finish signing in. An admin signs in on
-their email and password, exactly as before — no code, nothing to set up for
-them.
+| | How they sign in |
+|---|---|
+| Admin | The email and password their super admin set. |
+| Super admin | Their email, then the six-digit code that lands in their inbox. **No password at all.** |
+
+A super admin has no password sign-in. Typing the right password into the
+password form gets the same refusal as the wrong one, so the screen never says
+which addresses are super admin accounts. The sign-in screen offers the code by
+default, with a link for staff who were given a password.
 
 The code lasts ten minutes, dies the moment it is used, allows five wrong
-guesses and can be re-sent three times. It is stored hashed, like a password.
+guesses and can be re-sent three times. It is stored bcrypt-hashed, like a
+password. Asking twice inside 45 seconds sends one email, not two.
 
-If no mailbox is configured the code step is skipped and a super admin signs in
-on the password alone, so a missing key can never lock the studio out of its own
-desk.
+Typing an address that cannot sign in looks exactly like typing one that can —
+same reply, same screen — and no email goes out. The code simply never arrives.
+
+If no mailbox is configured the code cannot be sent, so a super admin falls back
+to their password: a missing key can never lock the studio out of its own desk.
+That is also why `npm run db:seed` still asks for a password.
 
 ### Setting up the mailbox
 
@@ -200,9 +208,9 @@ src/app/
   page.tsx            the studio's public front page
   xyz/                the booking desk, and xyz/login
   b/[link]/           the client's own booking page, opened from WhatsApp
-  api/                bookings, payments, settings, admins, auth (password
-                      then code), and public/ for the client page (which only
-                      ever knows the link)
+  api/                bookings, payments, settings, admins, auth (start and
+                      code for a super admin, login for an admin), and public/
+                      for the client page (which only ever knows the link)
 
 src/components/ the screens
 public/photos/  the three photos on the front page
@@ -218,8 +226,9 @@ amount, status or conflict.
 ## Worth knowing
 
 - Payments are only counted as received once a staff member verifies them.
-- A super admin's sign-in code goes to the address on their account, so keep
-  that address one they can actually read.
+- A super admin's sign-in code goes to the address on their account, and it is
+  the only way in, so that address has to be one they can always read. Change
+  it and the codes follow it.
 - Two staff members cannot double-book a slot: the overlap is re-checked on the
   server when the booking is saved, not only in the browser.
 - The front page reads the studio name, address, phone and map link from

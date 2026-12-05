@@ -34,12 +34,17 @@ const send = (path: string, method: string, payload?: unknown) =>
   call(path, { method, body: payload === undefined ? undefined : JSON.stringify(payload) });
 
 /* ---- sign in ----
-   A super admin gets a code by email first, so step one answers either
-   `step: "in"` (done) or `step: "code"` (type the code, then call `sendCode`). */
+   Two doors. A super admin asks for a code and never types a password; an
+   admin types the password their super admin set. Both end at `step: "in"`. */
 export type LoginStep =
   | { step: 'in'; admin: Admin }
-  | { step: 'code'; pending: string; sentTo: string };
+  | { step: 'code'; pending: string; sentTo: string; already?: boolean };
 
+/** A super admin: email only, then the code that lands in their inbox. */
+export const askForCode = (email: string) =>
+  send('/auth/start', 'POST', { email }) as Promise<LoginStep>;
+
+/** An admin: the email and password their super admin gave them. */
 export const login = (email: string, password: string) =>
   send('/auth/login', 'POST', { email, password }) as Promise<LoginStep>;
 
