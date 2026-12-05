@@ -284,6 +284,11 @@ export async function findAdminByEmail(email: string): Promise<(Admin & { passwo
   return { ...toAdmin(rows[0]), passwordHash: rows[0].password_hash! };
 }
 
+export async function findAdminById(id: string): Promise<Admin | null> {
+  const rows = (await sql()`select * from admins where id = ${id}`) as AdminRow[];
+  return rows.length ? toAdmin(rows[0]) : null;
+}
+
 export async function createAdmin(a: {
   id: string; name: string; email: string; passwordHash: string; role: Role; createdBy: string | null;
 }): Promise<Admin> {
@@ -332,4 +337,76 @@ export async function deleteSession(token: string): Promise<void> {
 
 export async function purgeSessions(): Promise<void> {
   await sql()`delete from sessions where expires_at < ${Date.now()}`;
+}
+
+/* ---------- sign-in codes ---------- */
+
+export type LoginCode = {
+  id: string;
+  adminId: string;
+  codeHash: string;
+  createdAt: number;
+  expiresAt: number;
+  tries: number;
+  sends: number;
+};
+
+type LoginCodeRow = {
+  id: string;
+  admin_id: string;
+  code_hash: string;
+  created_at: string | number;
+  expires_at: string | number;
+  tries: number;
+  sends: number;
+};
+
+const toLoginCode = (r: LoginCodeRow): LoginCode => ({
+  id: r.id,
+  adminId: r.admin_id,
+  codeHash: r.code_hash,
+  createdAt: Number(r.created_at),
+  expiresAt: Number(r.expires_at),
+  tries: r.tries,
+  sends: r.sends,
+});
+
+/**
+ * Starts the code step. Any code this admin was already waiting on is thrown
+ * away, so only the newest one can ever work, and expired rows from anyone
+ * else go with it.
+ */
+export async function createLoginCode(
+  id: string,
+  adminId: string,
+  codeHash: string,
+  ttlMs: number,
+): Promise<void> {
+  const now = Date.now();
+  await sql()`delete from login_codes where admin_id = ${adminId} or expires_at < ${now}`;
+  await sql()`insert into login_codes (id, admin_id, code_hash, created_at, expires_at)
+              values (${id}, ${adminId}, ${codeHash}, ${now}, ${now + ttlMs})`;
+}
+
+export async function getLoginCode(id: string): Promise<LoginCode | null> {
+  const rows = (await sql()`select * from login_codes where id = ${id}`) as LoginCodeRow[];
+  return rows.length ? toLoginCode(rows[0]) : null;
+}
+
+/** Counts a wrong guess. The route gives up once this passes the limit. */
+export async function countLoginTry(id: string): Promise<void> {
+  await sql()`update login_codes set tries = tries + 1 where id = ${id}`;
+}
+
+/** Puts a fresh code on the same row and clears the wrong guesses. */
+export async function replaceLoginCode(id: string, codeHash: string, ttlMs: number): Promise<void> {
+  const now = Date.now();
+  await sql()`update login_codes
+              set code_hash = ${codeHash}, created_at = ${now}, expires_at = ${now + ttlMs},
+                  tries = 0, sends = sends + 1
+              where id = ${id}`;
+}
+
+export async function deleteLoginCode(id: string): Promise<void> {
+  await sql()`delete from login_codes where id = ${id}`;
 }

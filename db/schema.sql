@@ -83,3 +83,18 @@ create table if not exists payments (
 );
 create index if not exists payments_booking_idx on payments (booking_id);
 create index if not exists payments_unverified_idx on payments (verified) where verified = false;
+
+-- A sign-in code waiting to be typed in. One row per sign-in attempt that
+-- reached the code step; it is deleted the moment the code is used, and
+-- expired rows are swept away whenever a new one is made.
+create table if not exists login_codes (
+  id         text primary key,
+  admin_id   text not null references admins(id) on delete cascade,
+  code_hash  text not null,
+  created_at bigint not null,
+  expires_at bigint not null,
+  tries      integer not null default 0,
+  sends      integer not null default 1
+);
+create index if not exists login_codes_admin_idx on login_codes (admin_id);
+create index if not exists login_codes_expiry_idx on login_codes (expires_at);

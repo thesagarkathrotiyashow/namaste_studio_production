@@ -33,9 +33,22 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 const send = (path: string, method: string, payload?: unknown) =>
   call(path, { method, body: payload === undefined ? undefined : JSON.stringify(payload) });
 
-/* ---- sign in ---- */
+/* ---- sign in ----
+   A super admin gets a code by email first, so step one answers either
+   `step: "in"` (done) or `step: "code"` (type the code, then call `sendCode`). */
+export type LoginStep =
+  | { step: 'in'; admin: Admin }
+  | { step: 'code'; pending: string; sentTo: string };
+
 export const login = (email: string, password: string) =>
-  send('/auth/login', 'POST', { email, password }) as Promise<{ admin: Admin }>;
+  send('/auth/login', 'POST', { email, password }) as Promise<LoginStep>;
+
+export const sendCode = (pending: string, code: string) =>
+  send('/auth/code', 'POST', { pending, code }) as Promise<LoginStep>;
+
+export const codeAgain = (pending: string) =>
+  send('/auth/code', 'POST', { pending, again: true }) as Promise<LoginStep>;
+
 export const logout = () => send('/auth/logout', 'POST') as Promise<{ done: true }>;
 
 /* ---- the admin screens ---- */

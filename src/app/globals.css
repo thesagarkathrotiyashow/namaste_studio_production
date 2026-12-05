@@ -410,3 +410,7 @@ th.sub{font-size:13px}
 .hand code{font-size:15px;background:#fff;border:1px solid var(--line);border-radius:6px;padding:2px 8px}
 .handmsg{white-space:pre-wrap;word-break:break-word;background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:0 0 14px;font:14px/1.5 Inter,system-ui,sans-serif}
 .hand .dl dd{text-align:left}
+
+/* The six-digit sign-in code a super admin types in. */
+.codein{font:600 26px/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:10px;text-align:center}
+.codein::placeholder{color:var(--line);letter-spacing:10px}

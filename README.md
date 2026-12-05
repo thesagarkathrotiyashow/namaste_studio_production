@@ -87,6 +87,49 @@ recording cash, prices, add-ons, promo codes, data delivery.
 The UPI fields are locked in the browser *and* ignored by the server for an
 admin, so the payment accounts cannot be changed by anyone but a super admin.
 
+### A super admin also types a code
+
+Because a super admin can move the payment accounts and hand out access, their
+password alone is not enough. After it, a six-digit code goes to the address on
+their account, and they type that in to finish signing in. An admin signs in on
+their email and password, exactly as before — no code, nothing to set up for
+them.
+
+The code lasts ten minutes, dies the moment it is used, allows five wrong
+guesses and can be re-sent three times. It is stored hashed, like a password.
+
+If no mailbox is configured the code step is skipped and a super admin signs in
+on the password alone, so a missing key can never lock the studio out of its own
+desk.
+
+### Setting up the mailbox
+
+Plain SMTP — any mailbox will do, and no DNS records are involved. For a Gmail
+account: turn on 2-Step Verification, then Google Account -> Security -> App
+passwords, and make one. Put the 16 characters in `SMTP_PASSWORD`.
+
+```
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USER=the.studio@gmail.com
+SMTP_PASSWORD=the 16-character app password
+MAIL_FROM=the.studio@gmail.com
+```
+
+Most servers insist `MAIL_FROM` matches the mailbox you signed in with. Leave it
+blank and it falls back to `SMTP_USER`, which is what Gmail wants.
+
+Check it before relying on it — this sends one real message:
+
+```
+npm run mail:test                      # to SEED_SUPER_ADMIN_EMAIL
+npm run mail:test -- you@example.com   # or to an address you name
+```
+
+These five go in Vercel's environment variables too. They are read when the app
+runs, not when it is built, so a change takes effect on the next request — no
+rebuild needed, unlike the `NEXT_PUBLIC_` ones.
+
 ### Giving someone access
 
 On **People with access**, a super admin fills in the name, email and a first
@@ -148,6 +191,8 @@ src/lib/        the logic, shared by the browser and the server
   public-view.ts  exactly what a client's own page is allowed to see
   repo.ts         every database read and write, and the link token
   auth.ts         sessions and the two roles
+  login-code.ts   the six-digit code: making, hashing, sending
+  mail.ts         one short email over SMTP, and nothing else
   cloudinary.ts   upload and delete a screenshot
   db.ts, site.ts, client.ts, api.ts
 
@@ -155,14 +200,15 @@ src/app/
   page.tsx            the studio's public front page
   xyz/                the booking desk, and xyz/login
   b/[link]/           the client's own booking page, opened from WhatsApp
-  api/                bookings, payments, settings, admins, and public/ for
-                      the client page (which only ever knows the link)
+  api/                bookings, payments, settings, admins, auth (password
+                      then code), and public/ for the client page (which only
+                      ever knows the link)
 
 src/components/ the screens
 public/photos/  the three photos on the front page
 legacy/         the original single-file preview, kept for reference
 db/schema.sql   the tables
-scripts/        db:migrate and db:seed
+scripts/        db:migrate, db:seed and mail:test
 ```
 
 The pricing, slot-conflict and payment rules were ported from the preview and
@@ -172,6 +218,8 @@ amount, status or conflict.
 ## Worth knowing
 
 - Payments are only counted as received once a staff member verifies them.
+- A super admin's sign-in code goes to the address on their account, so keep
+  that address one they can actually read.
 - Two staff members cannot double-book a slot: the overlap is re-checked on the
   server when the booking is saved, not only in the browser.
 - The front page reads the studio name, address, phone and map link from
