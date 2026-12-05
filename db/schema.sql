@@ -1,0 +1,85 @@
+-- Namaste Studio Bookings — Neon Postgres schema.
+-- Safe to run more than once. `npm run db:migrate` runs this file.
+
+create table if not exists admins (
+  id            text primary key,
+  name          text not null,
+  email         text not null unique,
+  password_hash text not null,
+  role          text not null check (role in ('super_admin', 'admin')),
+  active        boolean not null default true,
+  created_at    bigint not null,
+  created_by    text,
+  last_login_at bigint
+);
+
+create table if not exists sessions (
+  token      text primary key,
+  admin_id   text not null references admins(id) on delete cascade,
+  created_at bigint not null,
+  expires_at bigint not null
+);
+create index if not exists sessions_admin_idx on sessions (admin_id);
+
+-- One row. Holds the whole price list and studio details as JSON,
+-- in the same shape the app has always used.
+create table if not exists settings (
+  id         int primary key default 1 check (id = 1),
+  data       jsonb not null,
+  updated_at bigint not null,
+  updated_by text
+);
+
+create table if not exists bookings (
+  id            text primary key,
+  -- The client's own secret link: "<id>-<random token>". It is what a client
+  -- opens from WhatsApp, so a nearby booking id alone reveals nothing.
+  link          text not null unique,
+  at            bigint not null,
+  name          text not null,
+  mobile        text not null,
+  email         text not null default '',
+  room          text not null check (room in ('aura', 'void', 'outdoor')),
+  svc_id        text not null,
+  svc_name      text not null,
+  rate          double precision not null default 0,
+  unit          text not null default 'hour',
+  date          text not null,
+  start_min     integer not null,
+  end_min       integer not null,
+  items         jsonb not null default '[]'::jsonb,
+  travel        double precision not null default 0,
+  disc_type     text not null default 'pct' check (disc_type in ('pct', 'amt')),
+  disc_val      double precision not null default 0,
+  gst           boolean not null default false,
+  full_disc     jsonb,
+  promo         jsonb,
+  status        text not null default 'active' check (status in ('active', 'cancelled')),
+  option        text check (option in ('full', 'half')),
+  rejected      boolean not null default false,
+  data_delivery jsonb,
+  created_by    text,
+  updated_at    bigint
+);
+create index if not exists bookings_link_idx on bookings (link);
+create index if not exists bookings_date_idx on bookings (date);
+create index if not exists bookings_room_date_idx on bookings (room, date);
+create index if not exists bookings_mobile_idx on bookings (mobile);
+
+create table if not exists payments (
+  id          text primary key,
+  booking_id  text not null references bookings(id) on delete cascade,
+  amount      double precision not null,
+  method      text not null check (method in ('upsure', 'akash', 'cash')),
+  by_who      text not null check (by_who in ('client', 'admin')),
+  verified    boolean not null default false,
+  at          bigint not null,
+  verified_at bigint,
+  verified_by text,
+  -- Cloudinary URL and public id. Both are cleared when the admin
+  -- deletes the screenshot after verifying the payment.
+  shot_url    text,
+  shot_id     text
+);
+create index if not exists payments_booking_idx on payments (booking_id);
+create index if not exists payments_unverified_idx on payments (verified) where verified = false;

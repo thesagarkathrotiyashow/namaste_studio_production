@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Namaste Studio Bookings</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Jost:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a calm, quick front desk for the team; warm and clear for the client
+   IDEA: the studio's own booking slip, signed with the twin-elephant mark
+   PICTURE: the 24-hour day view of each room, all three rooms together, and the live order summary
+   COLOUR and TYPE: white everywhere, black ink like the logo; one colour per room; Jost (like the logo lettering) + Inter
+   LAYOUT: white header with logo and tabs; form column + sticky summary with the save button; stacks under 900px */
+:root{color-scheme:light;--panel:#f5f5f3;--ink:#121212;--muted:#5f6168;--line:#e3e3df;--red:#c92a2a;--ok:#1e7a47;--oks:#e8f5ed;--wait:#a14d00;--waits:#fff3e3;--aura:#e8590c;--auras:#fff0e5;--aurad:#b23f00;--void:#5f3dc4;--voids:#f0ecfd;--voidd:#4a2ea3;--out:#2b8a3e;--outs:#e9f6ec;--outd:#1f6a2f}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#fff;color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,h4{font-family:Jost,Inter,sans-serif;font-weight:500;line-height:1.1;margin:0;text-wrap:balance}
+button,input,select,textarea{font:inherit;color:inherit}
+a{color:var(--ink)}
+.hide{display:none!important}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.hint{color:var(--muted);font-size:14px;margin:0}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{border-bottom:1px solid var(--line);background:#fff}
+.top .in{max-width:1240px;margin:0 auto;padding:18px max(5vw,16px) 0;display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px}
+.brandbar{display:flex;align-items:center;gap:14px;margin-right:auto}
+.brandbar img{height:46px;width:auto;display:block}
+.brandbar b{display:block;font-family:Jost,sans-serif;font-weight:400;font-size:clamp(20px,2.6vw,26px);line-height:1.05;text-transform:lowercase}
+.brandbar small{display:block;color:var(--muted);font-size:14px}
+.pv{font-size:13px;color:var(--muted);border:1px solid var(--line);border-radius:99px;padding:4px 12px}
+.note{flex-basis:100%;margin:0}
+.tabs{display:flex;gap:2px;overflow-x:auto;flex-basis:100%;margin-top:6px}
+.tabs button{flex:none;background:none;border:0;border-bottom:3px solid transparent;color:var(--muted);padding:12px 14px;min-height:46px;cursor:pointer;font-weight:500}
+.tabs button[aria-selected=true]{color:var(--ink);border-color:var(--ink)}
+.tabs button:focus-visible{outline:2px solid var(--ink);outline-offset:-2px}
+</style>
+<header class="top"><div class="in">
+  <div class="brandbar"><img src="mark.svg" alt="" width="58" height="46"><div><b>namaste production studio</b><small>Booking desk</small></div></div>
+  <span class="pv">Preview</span>
+  <p class="note hint">Preview: bookings save only in this browser. Once it's hosted, they save to your backend and the client link works on any phone.</p>
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-v="new" aria-selected="true">New booking</button>
+    <button role="tab" data-v="client" aria-selected="false">Client page</button>
+    <button role="tab" data-v="bookings" aria-selected="false">All bookings</button>
+    <button role="tab" data-v="settings" aria-selected="false">Settings and prices</button>
+  </nav>
+</div></header>
+
+<style>
+main{max-width:1240px;margin:0 auto;padding:clamp(24px,3.5vw,44px) max(5vw,16px) 72px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,400px);gap:40px;align-items:start}
+@media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+fieldset{border:0;padding:0;margin:0 0 32px}
+legend{font-family:Jost,sans-serif;font-weight:500;font-size:22px;margin-bottom:14px;padding:0}
+.f{display:grid;gap:6px;margin-bottom:16px}
+.f label,.lab{font-weight:500;font-size:15px}
+.req{color:var(--red)}
+.opt{color:var(--muted);font-weight:400}
+input,select,textarea{width:100%;min-height:48px;font-size:16px;padding:10px 14px;border:1px solid #cfcfca;border-radius:10px;background:#fff}
+textarea{min-height:96px;resize:vertical}
+input[type=checkbox]{width:20px;height:20px;min-height:0;accent-color:var(--ink);flex:none;margin:0}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 16px}
+@media(max-width:560px){.two{grid-template-columns:minmax(0,1fr)}}
+.err{color:var(--red);font-size:14px}
+.err:empty{display:none}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);border:1px solid var(--line);border-radius:12px;padding:4px;gap:4px;background:var(--panel)}
+.seg button{border:0;border-radius:9px;min-height:44px;background:none;cursor:pointer;font-weight:500;padding:0 8px;line-height:1.2}
+.seg button[aria-pressed=true]{background:var(--ink);color:#fff}
+.seg [data-r=aura][aria-pressed=true]{background:var(--aura)}
+.seg [data-r=void][aria-pressed=true]{background:var(--void)}
+.seg [data-r=outdoor][aria-pressed=true]{background:var(--out)}
+.datebtn{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:48px;padding:10px 14px;border:1px solid #cfcfca;border-radius:10px;background:#fff;cursor:pointer;text-align:left;font-size:16px}
+.datebtn:hover{border-color:var(--ink)}
+.datebtn .ph{color:var(--muted)}
+.datebtn svg{flex:none}
+.dpop{position:absolute;z-index:50;width:300px;background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 14px 36px #0000002b;padding:12px}
+.dph{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.dph b{font-weight:600}
+.dph button{width:40px;height:40px;border:1px solid var(--line);border-radius:8px;background:#fff;cursor:pointer;font-size:18px}
+.dpg{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px}
+.dpg span{font-size:13px;color:var(--muted);text-align:center;padding:4px 0}
+.dpg button{height:38px;border:0;border-radius:8px;background:none;cursor:pointer;font-size:15px}
+.dpg button:hover{background:var(--panel)}
+.dpg .td{box-shadow:inset 0 0 0 1px var(--ink);font-weight:600}
+.dpg .sel,.dpg .sel:hover{background:var(--ink);color:#fff}
+.dpg button:disabled{color:#c4c4c0;cursor:not-allowed;background:none}
+.dpf{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.dpf .mini{margin:0}
+.items{display:grid;gap:8px}
+.item{border:1px solid var(--line);border-radius:12px;padding:8px 14px}
+.item.on{border-color:var(--ink);background:var(--panel)}
+.chk{display:flex;align-items:center;gap:12px;min-height:44px;cursor:pointer}
+.chk b{font-weight:500;display:block}
+.chk small{display:block;color:var(--muted);font-size:13px}
+.ctl{display:flex;flex-wrap:wrap;align-items:end;gap:10px;padding:4px 0 6px 32px}
+.ctl label{display:grid;gap:3px;font-size:13px;color:var(--muted)}
+.ctl input{width:116px;min-height:44px;padding:8px 10px}
+.lt{margin-left:auto;font-weight:600;white-space:nowrap;align-self:center;font-variant-numeric:tabular-nums}
+.dvh{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;margin-bottom:8px}
+.strip .dv-row{display:grid;grid-template-columns:34px minmax(0,1fr);align-items:center}
+.dv-l{font-size:13px;color:var(--muted);font-weight:600}
+.cells,.ticks{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:2px}
+.cells button,.cells i{display:block;height:38px;border:0;padding:0;background:var(--panel);border-radius:3px;cursor:pointer}
+.cells i{height:20px;cursor:default}
+.cells button:hover{background:#e6e6e1}
+.cells .bk,.cells .bk:hover{background:repeating-linear-gradient(135deg,#8d8f96 0 4px,transparent 4px 7px);cursor:not-allowed}
+.strip.aura .sel,.strip.aura i.bk{background:var(--aura)}
+.strip.void .sel,.strip.void i.bk{background:var(--void)}
+.strip.out .sel,.strip.out i.bk{background:var(--out)}
+.ticks{font-size:13px;color:var(--muted);margin:2px 0 8px}
+.ticks span{white-space:nowrap}
+.key{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--muted);margin:4px 0 6px}
+.key i{display:inline-block;width:12px;height:12px;border-radius:2px;vertical-align:-1px;margin-right:6px;background:var(--panel);border:1px solid var(--line)}
+.key .k2{background:repeating-linear-gradient(135deg,#8d8f96 0 3px,transparent 3px 5px)}
+.key .k3{background:var(--ink);border-color:var(--ink)}
+.allv{margin-top:20px;border:1px solid var(--line);border-radius:14px;padding:16px}
+.allv h4{font-size:18px;margin-bottom:4px}
+.ar{display:grid;grid-template-columns:96px minmax(0,1fr);gap:8px;align-items:center;margin-top:8px}
+.ar .nm{font-size:13px;font-weight:600;white-space:nowrap}
+.ac,.at{display:grid;grid-template-columns:repeat(48,minmax(0,1fr));gap:1px}
+.ac i{height:24px;background:var(--panel);border-radius:2px}
+.ac i.aura{background:var(--aura)}.ac i.void{background:var(--void)}.ac i.out{background:var(--out)}
+.ac i.cur{background:var(--ink)}
+.at{font-size:13px;color:var(--muted);margin-top:2px}
+.at span{white-space:nowrap}
+@media(max-width:560px){.ar{grid-template-columns:64px minmax(0,1fr)}.at .odd{visibility:hidden}}
+.alist{display:grid;gap:6px;margin-top:12px}
+.alist div{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;font-size:14px}
+.pb{border-top:1px solid var(--line)}
+.pr{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px 16px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
+.pr small{display:block;color:var(--muted);font-size:13px}
+.pr .am{font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:600;text-align:right;min-width:90px}
+.pr.tot{border-bottom:0}
+.pr.tot>div,.pr.tot .am{font-family:Jost,sans-serif;font-size:22px;font-weight:500}
+.rin{display:flex;align-items:center;gap:6px;white-space:nowrap;color:var(--muted);font-size:14px}
+.rin input{width:110px;min-height:44px;padding:8px 10px;color:var(--ink)}
+@media(max-width:560px){.pr{grid-template-columns:minmax(0,1fr) auto}.pr .rin{grid-column:1/-1;grid-row:2}}
+.disc{display:grid;grid-template-columns:minmax(0,1fr) minmax(96px,140px);gap:10px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:50px;padding:0 22px;border-radius:12px;border:1px solid var(--ink);background:var(--ink);color:#fff;font-weight:600;cursor:pointer;text-decoration:none;font-size:16px}
+.btn.ghost{background:#fff;color:var(--ink);border-color:#cfcfca}
+.btn.sm{min-height:44px;padding:0 16px;font-size:15px}
+.btn.wide{width:100%;margin-top:18px}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.slip{position:sticky;top:16px;background:var(--panel);border-radius:18px;padding:24px;border-top:6px solid var(--ink)}
+@media(max-width:900px){.slip{position:static}}
+.slip h2{font-size:24px;margin-bottom:2px}
+.rm{display:inline-block;font-size:13px;font-weight:600;border-radius:99px;padding:2px 10px;white-space:nowrap}
+.rm.aura{background:var(--auras);color:var(--aurad)}.rm.void{background:var(--voids);color:var(--voidd)}.rm.out{background:var(--outs);color:var(--outd)}
+.dl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 16px;margin:14px 0}
+.dl.det{grid-template-columns:auto minmax(0,1fr)}
+.dl dt{color:var(--muted);font-size:14px}
+.dl dd{margin:0;text-align:right;font-weight:500;overflow-wrap:anywhere}
+.lines dt{color:var(--ink);font-size:15px}
+.lines dt small{display:block;color:var(--muted);font-size:13px}
+.lines dd{font-variant-numeric:tabular-nums;white-space:nowrap}
+.lines .s{border-top:1px dashed #cfcfca;padding-top:10px}
+.lines dd.s{margin-left:-16px;padding-left:16px}
+.lines .t{font-size:19px;font-weight:600;color:var(--ink)}
+.money{border-top:1px dashed #cfcfca;margin-top:6px}
+.pays{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.pays div{background:#fff;border-radius:12px;padding:12px}
+.pays b{display:block;font-size:21px;font-family:Jost,sans-serif;font-weight:500;white-space:nowrap}
+.pays small{color:var(--muted);font-size:13px}
+.warn{background:var(--waits);border-radius:10px;padding:10px 12px;font-size:14px;margin:12px 0 0}
+.done{background:var(--oks);border-radius:18px;padding:24px;margin-bottom:32px}
+.done h2{font-size:24px;color:var(--ok);margin-bottom:6px}
+.msg{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px;font-size:14px;white-space:pre-wrap;max-height:320px;overflow:auto;margin:14px 0}
+.acts{display:flex;flex-wrap:wrap;gap:10px}
+.editbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;background:#eef3ff;border:1px solid #c9d6fb;border-radius:14px;padding:12px 16px;margin-bottom:24px}
+</style>
+<main>
+<section id="v-new">
+  <div id="editbar" class="editbar hide" role="status"><span>Editing booking <b id="edit-id"></b>. Change anything, then press Save changes.</span><button type="button" class="btn ghost sm" id="edit-x">Cancel editing</button></div>
+  <div id="done" class="done hide" aria-live="polite"></div>
+  <div class="grid">
+    <form id="f" novalidate>
+      <fieldset><legend>Client</legend>
+        <div class="f"><label for="name">Client name <span class="req">*</span></label><input id="name" autocomplete="off"><span class="err" id="e-name"></span></div>
+        <div class="two">
+          <div class="f"><label for="mobile">Mobile number <span class="req">*</span></label><input id="mobile" type="tel" inputmode="numeric" placeholder="10-digit number" autocomplete="off"><span class="err" id="e-mobile"></span></div>
+          <div class="f"><label for="email">Email ID <span class="opt">(optional)</span></label><input id="email" type="email" autocomplete="off"></div>
+        </div>
+      </fieldset>
+      <fieldset><legend>Booking information</legend>
+        <div class="f"><span class="lab">Studio room <span class="req">*</span></span><div class="seg" id="room"><button type="button" data-r="aura" aria-pressed="true">Aura Studio</button><button type="button" data-r="void" aria-pressed="false">Void Studio</button><button type="button" data-r="outdoor" aria-pressed="false">Outdoor shoot</button></div></div>
+        <div class="f"><label for="service">Service <span class="req">*</span></label><select id="service"></select></div>
+        <div class="f"><span class="lab" id="date-l">Date <span class="req">*</span></span><button type="button" class="datebtn" id="date-btn" aria-haspopup="dialog" aria-expanded="false" aria-labelledby="date-l date-txt"><span id="date-txt" class="ph">Choose a date</span><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg></button><input type="hidden" id="date"><span class="err" id="e-date"></span></div>
+        <div class="two">
+          <div class="f"><label for="start">Start time <span class="req">*</span></label><select id="start"></select></div>
+          <div class="f"><label for="end">End time <span class="req">*</span></label><select id="end"></select></div>
+        </div>
+        <div class="dvh"><span class="lab">Day view · <span id="dv-room"></span></span><span class="opt" id="hrs"></span></div>
+        <div id="strip"></div>
+        <div class="key"><span><i></i>Free</span><span><i class="k2"></i>Already booked</span><span><i class="k3"></i>This booking</span></div>
+        <p class="hint" id="dv-hint"></p>
+        <span class="err" id="e-time"></span>
+        <div class="allv" id="allv"></div>
+      </fieldset>
+      <fieldset><legend>Add-ons</legend><p class="hint" style="margin:-6px 0 12px">Tick what the client wants. Quantity and price can be changed for this booking.</p><div class="items" id="addons"></div></fieldset>
+      <fieldset><legend>Editing</legend><div class="items" id="edits"></div></fieldset>
+      <fieldset id="travel-fs" class="hide"><legend>Travel cost</legend>
+        <div class="f"><label for="travel">Travel cost for this outdoor shoot (₹)</label><input id="travel" type="number" min="0" step="1" inputmode="decimal" placeholder="0"></div>
+      </fieldset>
+      <fieldset><legend>Price</legend>
+        <div class="pb">
+          <div class="pr"><div><b id="pb-svc" style="font-weight:500"></b><small id="rate-h"></small></div><div class="rin"><label for="rate" class="vh">Studio price</label>₹<input id="rate" type="number" min="0" step="1" inputmode="decimal"><span id="pb-x"></span></div><span class="am" id="pb-svcamt"></span></div>
+          <div class="pr"><div>Add-ons</div><div></div><span class="am" id="pb-add"></span></div>
+          <div class="pr"><div>Editing</div><div></div><span class="am" id="pb-ed"></span></div>
+          <div class="pr hide" id="pb-trr"><div>Travel cost</div><div></div><span class="am" id="pb-tr"></span></div>
+          <div class="pr tot"><div>Total price</div><div></div><span class="am" id="pb-sub"></span></div>
+        </div>
+        <span class="err" id="e-rate"></span>
+        <div class="f" style="margin-top:12px"><span class="lab">Discount <span class="opt">(optional)</span></span>
+          <div class="disc"><div class="seg" id="dtype"><button type="button" data-d="pct" aria-pressed="true">Percent %</button><button type="button" data-d="amt" aria-pressed="false">Amount ₹</button></div><input id="dval" type="number" min="0" step="any" inputmode="decimal" placeholder="0" aria-label="Discount value"></div>
+          <span class="err" id="e-disc"></span></div>
+        <div class="f"><span class="lab">GST</span><div class="seg" id="gst"><button type="button" data-g="0" aria-pressed="true">Without GST</button><button type="button" data-g="1" aria-pressed="false">With GST (+18%)</button></div><span class="err" id="e-gst"></span></div>
+      </fieldset>
+      <fieldset id="pay-fs" class="hide"><legend>Payment option and status</legend>
+        <div class="two">
+          <div class="f"><label for="popt">Payment option</label><select id="popt"><option value="">Not chosen yet</option><option value="half">Half payment</option><option value="full">Full payment</option></select></div>
+          <div class="f"><label for="pst">Booking status</label><select id="pst"><option value="active">Active</option><option value="cancelled">Cancelled</option></select></div>
+        </div>
+        <p class="hint">Payments received are added and verified from the booking's details in All bookings.</p>
+      </fieldset>
+    </form>
+    <aside class="slip" aria-live="polite"><div id="slip"></div><button class="btn wide" type="submit" form="f" id="savebtn">Save and create payment link</button></aside>
+  </div>
+</section>
+
+<style>
+.cw{max-width:600px;margin:0 auto}
+.brand{display:flex;justify-content:center;margin:0 0 10px}
+.brand img{width:150px;height:auto}
+.ctr{text-align:center}
+.cw>h2{font-size:clamp(30px,5vw,40px);margin:18px 0 6px}
+.card{background:var(--panel);border-radius:18px;padding:22px;margin-bottom:16px}
+.card h3{font-size:20px;margin-bottom:8px}
+.addr{margin:0 0 14px}
+.promo{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;margin-top:8px}
+.promo input{text-transform:uppercase}
+.pok{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;background:var(--oks);color:var(--ok);border-radius:12px;padding:12px 14px;margin-top:8px;font-weight:500}
+.linkb{background:none;border:0;padding:6px 0;color:var(--ink);text-decoration:underline;cursor:pointer;font-size:14px;min-height:44px}
+.opts{display:grid;gap:10px;margin-top:10px}
+.opt-b{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 14px;align-items:center;text-align:left;background:#fff;border:2px solid var(--line);border-radius:14px;padding:16px;cursor:pointer}
+.opt-b[aria-checked=true]{border-color:var(--ink)}
+.opt-b .dot{width:22px;height:22px;border-radius:50%;border:2px solid #cfcfca;grid-row:span 2}
+.opt-b[aria-checked=true] .dot{border:7px solid var(--ink)}
+.opt-b strong{font-size:17px;font-weight:600}
+.opt-b .amt{font-family:Jost,sans-serif;font-size:24px;font-weight:500;grid-row:span 2;white-space:nowrap}
+.opt-b small{color:var(--muted);font-size:14px}
+.qr{display:grid;justify-items:center;gap:6px;text-align:center;margin-top:8px}
+.qrbox{background:#fff;padding:14px;border-radius:14px;width:min(260px,100%)}
+.qrbox svg{display:block;width:100%;height:auto}
+.qr .big{font-family:Jost,sans-serif;font-size:34px;font-weight:500;margin-top:6px}
+.drop{position:relative;display:grid;place-items:center;gap:6px;border:2px dashed #cfcfca;border-radius:14px;padding:24px;text-align:center;cursor:pointer;background:#fff;margin-top:8px}
+.drop:focus-within{outline:2px solid var(--ink);outline-offset:2px}
+.drop img{max-height:240px;max-width:100%;border-radius:8px}
+.drop input{position:absolute;opacity:0;width:1px;height:1px}
+.okc{text-align:center;padding:32px 22px}
+.tick{width:64px;height:64px;border-radius:50%;background:var(--ok);display:grid;place-items:center;margin:0 auto 14px}
+.okc h2{color:var(--ok);font-size:32px;margin-bottom:8px}
+.tick.wait{background:#6b21a8}
+.okc h2.wt{color:#6b21a8}
+.card.drive{background:#fff8e6;border:1px solid #f5d48a}
+.card.drive p{margin:6px 0}
+.empty{text-align:center;color:var(--muted);padding:40px 0}
+</style>
+<section id="v-client" class="hide"><div class="cw" id="cv"></div></section>
+
+<style>
+.head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:end;gap:12px;margin-bottom:16px}
+.head h2{font-size:clamp(28px,3.6vw,38px)}
+.deck{background:var(--panel);border-radius:22px;padding:clamp(14px,2vw,20px);margin-bottom:14px}
+.ptop{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.ptop .pl{font-size:13px;font-weight:600;color:var(--muted);margin-right:4px}
+.chip{min-height:40px;padding:0 16px;border-radius:99px;border:1px solid #d6d6d1;background:#fff;cursor:pointer;font-weight:500;font-size:15px;white-space:nowrap}
+.chip[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.range{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.range .datebtn{width:auto;min-height:40px;padding:6px 14px;border-radius:99px;font-size:15px}
+.ptxt{margin-left:auto;font-size:14px;color:var(--muted);white-space:nowrap}
+@media(max-width:700px){.ptxt{margin-left:0;flex-basis:100%}}
+.ledger{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:12px;margin-top:16px}
+@media(max-width:900px){.ledger{grid-template-columns:minmax(0,1fr)}}
+.counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:#fff;border-radius:16px}
+.counts div{padding:16px 18px;border-left:1px solid var(--line)}
+.counts div:first-child{border-left:0}
+.counts b{display:block;font-family:Jost,sans-serif;font-size:clamp(30px,3.4vw,40px);font-weight:500;line-height:1}
+.counts small{display:block;font-size:13px;color:var(--muted);margin-top:6px}
+.counts .w b{color:var(--wait)}
+.counts.c4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.counts .ck b{color:#6b21a8}
+@media(max-width:560px){.counts.c4{grid-template-columns:repeat(2,minmax(0,1fr))}.counts.c4 div:nth-child(3){border-left:0}.counts.c4 div:nth-child(n+3){border-top:1px solid var(--line)}}
+.accts{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;background:#fff;border-radius:16px;padding:12px 18px}
+.accts .al{font-size:13px;font-weight:600;color:var(--muted);margin-right:auto}
+.accts>span:not(.al){display:flex;align-items:baseline;gap:8px;border:1px solid var(--line);border-radius:12px;padding:8px 14px}
+.accts small{font-size:13px;color:var(--muted)}
+.accts b{font-family:Jost,sans-serif;font-weight:500;font-size:20px;white-space:nowrap}
+.accts .ac-upsure{border-left:4px solid var(--ink)}.accts .ac-akash{border-left:4px solid #8d8f96}.accts .ac-cash{border-left:4px solid var(--ok)}
+.mtx{display:grid;grid-template-columns:auto repeat(3,minmax(0,1fr));background:#fff;border-radius:16px;padding:6px 18px}
+.mtx>*{padding:10px 0 10px 12px;border-bottom:1px solid var(--line);white-space:nowrap;text-align:right}
+.mtx>:nth-child(4n+1){text-align:left;padding-left:0}
+.mtx>:nth-last-child(-n+4){border-bottom:0}
+.mtx .h{font-size:13px;font-weight:600;color:var(--muted);padding-top:12px}
+.mtx .r{font-size:14px;font-weight:500;display:flex;align-items:center}
+.mtx .v{display:flex;align-items:center;justify-content:flex-end}
+.counts div{display:flex;flex-direction:column;justify-content:center}
+.mtx .v{font-family:Jost,sans-serif;font-size:clamp(17px,2vw,22px);font-weight:500;font-variant-numeric:tabular-nums}
+.mtx .t{color:var(--muted)}
+.mtx .due{color:var(--wait)}
+.mtx .ts{font-weight:600;color:var(--ink);background:var(--panel);margin-top:6px;border-bottom:0}
+.mtx .r.ts{padding-left:10px;border-radius:10px 0 0 10px}
+.mtx .v.ts:last-child{border-radius:0 10px 10px 0;padding-right:10px}
+.mtx .v.ts{font-weight:600}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;border:1px solid var(--line);border-radius:18px;padding:8px;margin-bottom:14px;background:#fff}
+.vt{display:flex;gap:4px;background:var(--panel);border-radius:12px;padding:4px}
+.vt button{display:inline-flex;align-items:center;gap:8px;border:0;background:none;border-radius:9px;min-height:40px;padding:0 14px;cursor:pointer;font-weight:500;color:var(--muted)}
+.vt button[aria-pressed=true]{background:#fff;color:var(--ink);box-shadow:0 1px 3px #00000024}
+.srch{position:relative;flex:1 1 220px}
+.srch svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--muted);pointer-events:none}
+.srch input{padding-left:40px;min-height:44px}
+.bar select{width:auto;flex:0 1 170px;min-height:44px}
+.tools{display:flex;gap:6px;margin-left:auto}
+.tool{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;border:1px solid #cfcfca;border-radius:10px;background:#fff;cursor:pointer;font-weight:500;font-size:14px;white-space:nowrap}
+.tool[aria-expanded=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.fl{display:flex;flex-wrap:wrap;gap:8px;flex-basis:100%;border-top:1px solid var(--line);padding-top:8px}
+@media(max-width:700px){.vt{flex-basis:100%}.vt button{flex:1;justify-content:center;padding:0 6px}.vt svg{display:none}.bar select{flex:1 1 140px}.tools{margin-left:0;flex-basis:100%}.tool{flex:1;justify-content:center}}
+.colsp{border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:14px}
+.colsp .cg{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:2px 12px;margin:8px 0 10px}
+.colsp label{display:flex;align-items:center;gap:10px;min-height:40px;font-size:14px;cursor:pointer}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:14px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font-weight:600;font-size:13px;color:var(--muted);padding:12px 10px;border-bottom:1px solid var(--line);white-space:nowrap;background:var(--panel)}
+td{padding:12px 10px;border-bottom:1px solid var(--line);vertical-align:top;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+td.w{white-space:normal;min-width:200px;max-width:260px}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+.pill{display:inline-block;font-size:13px;font-weight:600;border-radius:99px;padding:3px 10px;white-space:nowrap}
+.p-wait{background:var(--waits);color:var(--wait)}.p-chk{background:#f3e8ff;color:#6b21a8}.p-half{background:#eef3ff;color:#2f4fb3}.p-ok{background:var(--oks);color:var(--ok)}.p-x{background:var(--panel);color:var(--muted)}
+.tag{font-size:13px;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:0 6px;margin-left:6px}
+.shot{width:52px;height:52px;object-fit:cover;border-radius:6px;cursor:zoom-in;border:1px solid var(--line)}
+.shot.big{width:auto;height:auto;max-width:260px;cursor:zoom-out}
+.mini{display:inline-flex;align-items:center;background:#fff;border:1px solid #cfcfca;border-radius:8px;min-height:40px;padding:0 12px;cursor:pointer;margin:0 6px 6px 0;font-size:14px;white-space:nowrap;text-decoration:none;color:var(--ink)}
+.mini:disabled{opacity:.4;cursor:not-allowed}
+.calbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px}
+.calbar h3{font-size:24px;margin-right:auto}
+.calbar .mini{margin:0}
+.calbar .datebtn{width:auto;min-height:40px;padding:6px 12px}
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+.dow{font-size:13px;color:var(--muted);font-weight:600;padding:0 4px}
+.cd{display:grid;align-content:start;gap:3px;min-height:108px;text-align:left;background:#fff;border:1px solid var(--line);border-radius:10px;padding:6px;cursor:pointer}
+.cd:hover{border-color:var(--ink)}
+.cd.now{border:2px solid var(--ink)}
+.cd.empty{border:0;background:none;cursor:default}
+.dn{font-weight:600;font-size:13px}
+.ev{font-size:13px;border-radius:5px;padding:1px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ev.aura{background:var(--auras);color:var(--aurad)}.ev.void{background:var(--voids);color:var(--voidd)}.ev.out{background:var(--outs);color:var(--outd)}
+.more{font-size:13px;color:var(--muted)}
+.dots{display:none;gap:3px;flex-wrap:wrap}
+.dots i{width:8px;height:8px;border-radius:50%}
+.dots .aura{background:var(--aura)}.dots .void{background:var(--void)}.dots .out{background:var(--out)}
+@media(max-width:640px){.cd{min-height:58px}.ev,.more{display:none}.dots{display:flex}}
+.cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+@media(max-width:900px){.cols{grid-template-columns:minmax(0,1fr)}}
+.col{background:var(--panel);border-radius:16px;padding:16px}
+.col h4{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:16px;margin-bottom:10px}
+.col .ticks{margin-bottom:4px}
+.col .cells i{background:#fff}
+.bkc{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:10px}
+.bkc .bt{font-weight:600}
+.bkc .pill{margin:6px 0 8px}
+.idb{background:none;border:0;padding:0;font:inherit;color:var(--ink);text-decoration:underline;text-underline-offset:3px;cursor:pointer;font-weight:600}
+.mini.ic{width:40px;padding:0;justify-content:center}
+.mini.wa{color:#1e7a47;border-color:#b7dfc6;background:#eef8f1}
+.mini.dsh{flex-direction:column;align-items:flex-start;justify-content:center;line-height:1.25;padding:4px 12px;gap:0}
+.mini.dsh b{font-weight:600}.mini.dsh small{font-size:13px;color:var(--muted)}
+th.grp{text-align:center;border-bottom:1px solid var(--line);border-left:1px solid var(--line);border-right:1px solid var(--line)}
+th.sub{font-size:13px}
+.mini.vbtn{background:#6b21a8;border-color:#6b21a8;color:#fff;font-weight:600}
+.shot.unv{outline:2px solid #6b21a8;outline-offset:1px}
+.dnote{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;background:var(--oks);color:var(--ok);border-radius:12px;padding:12px 14px;margin:14px 0 0;font-weight:500}
+.vpanel{border:2px solid #6b21a8;border-radius:16px;padding:16px;margin-top:16px;background:#faf5ff}
+.vpanel h3{font-size:20px;margin-bottom:10px}
+.vgrid{display:grid;grid-template-columns:minmax(0,200px) minmax(0,1fr);gap:16px;align-items:start;margin-bottom:10px}
+.vgrid img{width:100%;max-height:360px;object-fit:contain;border-radius:10px;border:1px solid var(--line);background:#fff}
+@media(max-width:520px){.vgrid{grid-template-columns:minmax(0,1fr)}}
+.plist{display:grid;gap:8px;margin-top:10px}
+.prow{display:grid;grid-template-columns:56px minmax(0,1fr) auto;gap:12px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:10px}
+.prow.unv{border-color:#d8b4fe;background:#faf5ff}
+.prow .pill{margin-top:4px}
+.prow .shot{width:56px;height:56px}
+.noshot{display:grid;place-items:center;width:56px;height:56px;border-radius:6px;background:var(--panel);font-size:13px;color:var(--muted);text-align:center}
+.pacts{display:flex;flex-wrap:wrap;justify-content:flex-end}
+@media(max-width:520px){.prow{grid-template-columns:56px minmax(0,1fr)}.pacts{grid-column:1/-1;justify-content:flex-start}}
+.recf{border:1px solid var(--line);border-radius:14px;padding:14px;margin-top:12px;background:var(--panel)}
+.recf h4{font-size:17px;margin-bottom:4px}
+.shots{display:flex;gap:6px}
+.dw{position:fixed;inset:0;z-index:40}
+.dw-bg{position:absolute;inset:0;background:#00000059}
+.dw-p{position:absolute;top:0;right:0;bottom:0;width:min(580px,100%);background:#fff;overflow:auto;padding:24px clamp(16px,3vw,28px) 40px;box-shadow:-12px 0 40px #00000033}
+.dw-x{position:sticky;top:0;float:right;width:44px;height:44px;border:1px solid var(--line);border-radius:10px;background:#fff;cursor:pointer;font-size:22px;line-height:1}
+.dw-p h2{font-size:30px;margin:4px 0 8px}
+.dw-s{border-top:1px solid var(--line);padding-top:14px;margin-top:16px}
+.dw-s h3{font-size:18px;margin-bottom:2px}
+.dw-sh{display:flex;flex-wrap:wrap;gap:12px;margin-top:10px}
+.dw-sh figure{margin:0}
+.dw-sh img{width:160px;max-height:280px;object-fit:contain;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+.dw-sh figcaption{font-size:13px;color:var(--muted);margin-top:4px}
+</style>
+<section id="v-bookings" class="hide">
+  <div class="head"><h2>All bookings</h2><p class="hint">Sample bookings are marked Sample. Tap a booking ID to see everything about it.</p></div>
+  <div class="deck">
+    <div class="ptop" role="group" aria-label="Period">
+      <span class="pl">Period</span>
+      <button type="button" class="chip" data-p="this" aria-pressed="true">This month</button>
+      <button type="button" class="chip" data-p="last" aria-pressed="false">Last month</button>
+      <button type="button" class="chip" data-p="all" aria-pressed="false">All dates</button>
+      <button type="button" class="chip" data-p="custom" aria-pressed="false">Custom dates</button>
+      <span id="range" class="range hide"><button type="button" class="datebtn" data-dp="from" aria-haspopup="dialog" aria-expanded="false"></button><span class="hint">to</span><button type="button" class="datebtn" data-dp="to" aria-haspopup="dialog" aria-expanded="false"></button></span>
+      <span class="ptxt" id="ptxt"></span>
+    </div>
+    <div class="ledger" id="stats"></div>
+  </div>
+  <div class="bar">
+    <div class="vt" id="bview" role="group" aria-label="View">
+      <button type="button" data-b="table" aria-pressed="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>Table</button>
+      <button type="button" data-b="cal" aria-pressed="false"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>Calendar</button>
+      <button type="button" data-b="day" aria-pressed="false"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>Day schedule</button>
+    </div>
+    <div class="tools" id="tbar">
+      <button class="tool" type="button" id="colbtn" aria-expanded="false" aria-controls="colsp"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3.5" y="4.5" width="5" height="15" rx="1.5"/><rect x="9.5" y="4.5" width="5" height="15" rx="1.5"/><rect x="15.5" y="4.5" width="5" height="15" rx="1.5"/></svg>Columns</button>
+      <button class="tool" type="button" id="tsv"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="8.5" y="8.5" width="11" height="12" rx="2"/><path d="M15.5 8.5V5.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h2"/></svg><span>Copy for Excel</span></button>
+    </div>
+    <div class="fl">
+    <label class="srch"><span class="vh">Search bookings</span><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg><input id="q" type="search" placeholder="Search name, mobile or booking ID"></label>
+    <select id="fr" aria-label="Studio"><option value="">All studios</option><option value="aura">Aura Studio</option><option value="void">Void Studio</option><option value="outdoor">Outdoor shoot</option></select>
+    <select id="fs" aria-label="Status"><option value="">All statuses</option><option value="sent">Awaiting payment</option><option value="check">Payment to verify</option><option value="half">Balance due</option><option value="full">Fully paid</option><option value="cancelled">Cancelled</option></select>
+    </div>
+  </div>
+  <div class="colsp hide" id="colsp"></div>
+  <div id="bv"></div>
+</section>
+
+<style>
+.sw{max-width:900px}
+.ptab td,.ptab th{white-space:normal;background:none;padding:6px}
+.ptab th{font-size:13px}
+.ptab input,.ptab select{min-height:44px;padding:8px 10px}
+.ptab td.nm{min-width:240px}
+.ptab td:not(.nm):not(.x){width:140px}
+.ptab td.x{width:52px}
+.ptab .u{font-size:13px;color:var(--muted)}
+.ptab input[type=checkbox]{width:22px;height:22px}
+.del{width:44px;height:44px;border:1px solid #cfcfca;border-radius:8px;background:#fff;cursor:pointer;font-size:18px;line-height:1}
+.del:disabled{opacity:.35;cursor:not-allowed}
+.addrow{margin-top:10px}
+.fpx{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:2px 14px;border:1px solid var(--line);border-radius:12px;padding:8px 14px}
+.fpx label{display:flex;align-items:center;gap:10px;min-height:44px;font-size:15px;cursor:pointer}
+</style>
+<section id="v-settings" class="hide">
+  <div class="sw">
+    <div class="head"><h2>Settings and prices</h2></div>
+    <form id="sf" novalidate>
+      <fieldset><legend>Studio details</legend>
+        <div class="two">
+          <div class="f"><label for="s-studio">Studio name</label><input id="s-studio" data-k="studio"></div>
+          <div class="f"><label for="s-phone">Contact number</label><input id="s-phone" data-k="phone" type="tel"></div>
+        </div>
+        <div class="f"><label for="s-addr">Studio address</label><textarea id="s-addr" data-k="address"></textarea></div>
+        <div class="f"><label for="s-map">Google Maps link</label><input id="s-map" data-k="map" type="url"></div>
+        <div class="f" style="max-width:320px"><label for="s-gb">Drive space needed per 1 hour of shoot (GB)</label><input id="s-gb" data-k="gbPerHour" type="number" min="1" step="1"></div>
+      </fieldset>
+      <fieldset><legend>Studio services, price per hour</legend><div class="scroll"><table class="ptab" id="t-svc"></table></div><button class="mini addrow" type="button" data-add="studioSvc">+ Add studio service</button></fieldset>
+      <fieldset><legend>Outdoor services</legend><div class="scroll"><table class="ptab" id="t-out"></table></div><button class="mini addrow" type="button" data-add="outdoorSvc">+ Add outdoor service</button></fieldset>
+      <fieldset><legend>Add-ons</legend><div class="scroll"><table class="ptab" id="t-add"></table></div><button class="mini addrow" type="button" data-add="addons">+ Add add-on</button></fieldset>
+      <fieldset><legend>Editing</legend><div class="scroll"><table class="ptab" id="t-edit"></table></div><button class="mini addrow" type="button" data-add="editing">+ Add editing service</button></fieldset>
+      <fieldset><legend>Full-payment discount</legend><p class="hint" style="margin:-6px 0 12px">Clients who pay the whole amount at once get this discount, except on the services you tick below. Set it to 0 for no discount.</p>
+        <div class="two" style="max-width:520px"><div class="f"><label for="s-fpt">Discount type</label><select id="s-fpt" data-k="fullPay.type"><option value="amt">Amount ₹</option><option value="pct">Percent %</option></select></div><div class="f"><label for="s-fpv">Discount</label><input id="s-fpv" data-k="fullPay.value" type="number" min="0" step="any" inputmode="decimal"></div></div>
+        <p class="lab" style="margin:6px 0 4px">Except these services (no full-payment discount)</p>
+        <div class="fpx" id="fpx"></div>
+      </fieldset>
+      <fieldset><legend>Promo codes</legend><p class="hint" style="margin:-6px 0 10px">Clients type these on their booking page before paying. New codes are generated for you, and you can change them.</p><div class="scroll"><table class="ptab" id="t-promo"></table></div><button class="mini addrow" type="button" data-add="promos">+ Generate promo code</button></fieldset>
+      <fieldset><legend>Payments</legend>
+        
+        <p class="lab" style="margin:8px 0 8px">Without GST</p>
+        <div class="two"><div class="f"><label for="s-u0">UPI ID</label><input id="s-u0" data-k="upi0" autocomplete="off"></div><div class="f"><label for="s-n0">Name on the QR</label><input id="s-n0" data-k="pn0"></div></div>
+        <p class="lab" style="margin:8px 0 8px">With GST</p>
+        <div class="two"><div class="f"><label for="s-u1">UPI ID</label><input id="s-u1" data-k="upi1" placeholder="business@okaxis" autocomplete="off"></div><div class="f"><label for="s-n1">Name on the QR</label><input id="s-n1" data-k="pn1"></div></div>
+      </fieldset>
+      <div class="acts"><button class="btn" type="submit">Save settings</button><button class="btn ghost" type="button" id="reset">Reset preview data</button></div>
+      <p class="hint" id="s-msg" aria-live="polite" style="margin-top:12px"></p>
+    </form>
+  </div>
+</section>
+</main>
+
+<div id="drawer" class="dw hide" role="dialog" aria-modal="true" aria-labelledby="dw-t"><div class="dw-bg" data-close></div><div class="dw-p"><button type="button" class="dw-x" data-close aria-label="Close">×</button><div id="dw-c"></div></div></div>
+
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

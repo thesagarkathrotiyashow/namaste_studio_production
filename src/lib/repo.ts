@@ -1,0 +1,335 @@
+/* Every database read and write lives here. Nothing else touches SQL. */
+
+import { sql } from './db';
+import { DEFAULT_SETTINGS } from './defaults';
+import { addDays, dayNum, pad } from './format';
+import { randomBytes } from 'node:crypto';
+import type { Admin, Booking, BookingDraft, DataDelivery, Payment, Promo, Role, Settings } from './types';
+
+/** The random tail of a client's link. Lower-case and digits, no lookalikes,
+    so it survives being read aloud over the phone. */
+function linkToken(): string {
+  const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const bytes = randomBytes(10);
+  let out = '';
+  for (const byte of bytes) out += alphabet[byte % alphabet.length];
+  return out;
+}
+
+/* ---------- settings ---------- */
+
+export async function getSettings(): Promise<Settings> {
+  const rows = (await sql()`select data from settings where id = 1`) as { data: Settings }[];
+  if (!rows.length) {
+    await sql()`insert into settings (id, data, updated_at) values (1, ${JSON.stringify(DEFAULT_SETTINGS)}::jsonb, ${Date.now()})
+                on conflict (id) do nothing`;
+    return { ...DEFAULT_SETTINGS };
+  }
+  // Merge over the defaults so a field added in a later version is never undefined.
+  return { ...DEFAULT_SETTINGS, ...rows[0].data };
+}
+
+export async function saveSettings(data: Settings, adminId: string): Promise<void> {
+  await sql()`insert into settings (id, data, updated_at, updated_by)
+              values (1, ${JSON.stringify(data)}::jsonb, ${Date.now()}, ${adminId})
+              on conflict (id) do update set data = excluded.data, updated_at = excluded.updated_at, updated_by = excluded.updated_by`;
+}
+
+/* ---------- bookings ---------- */
+
+type BookingRow = {
+  id: string; link: string; at: string | number; name: string; mobile: string; email: string;
+  room: Booking['room']; svc_id: string; svc_name: string; rate: number; unit: Booking['unit'];
+  date: string; start_min: number; end_min: number; items: Booking['items']; travel: number;
+  disc_type: Booking['discType']; disc_val: number; gst: boolean;
+  full_disc: Booking['fullDisc']; promo: Promo | null; status: Booking['status'];
+  option: Booking['option']; rejected: boolean; data_delivery: DataDelivery | null;
+};
+
+type PaymentRow = {
+  id: string; booking_id: string; amount: number; method: Payment['method']; by_who: Payment['by'];
+  verified: boolean; at: string | number; verified_at: string | number | null;
+  shot_url: string | null; shot_id: string | null;
+};
+
+const toPayment = (r: PaymentRow): Payment => ({
+  id: r.id,
+  amount: Number(r.amount),
+  method: r.method,
+  by: r.by_who,
+  verified: r.verified,
+  at: Number(r.at),
+  verifiedAt: r.verified_at == null ? null : Number(r.verified_at),
+  shot: r.shot_url,
+  shotId: r.shot_id,
+});
+
+const toBooking = (r: BookingRow, payments: Payment[]): Booking => ({
+  id: r.id,
+  link: r.link,
+  at: Number(r.at),
+  name: r.name,
+  mobile: r.mobile,
+  email: r.email ?? '',
+  room: r.room,
+  svcId: r.svc_id,
+  svcName: r.svc_name,
+  rate: Number(r.rate),
+  unit: r.unit,
+  date: r.date,
+  start: r.start_min,
+  end: r.end_min,
+  items: Array.isArray(r.items) ? r.items : [],
+  travel: Number(r.travel),
+  discType: r.disc_type,
+  discVal: Number(r.disc_val),
+  gst: r.gst,
+  fullDisc: r.full_disc ?? null,
+  promo: r.promo ?? null,
+  status: r.status,
+  option: r.option ?? null,
+  rejected: r.rejected,
+  data: r.data_delivery ?? null,
+  dataShared: r.data_delivery?.date ?? null,
+  payments: payments.sort((a, b) => a.at - b.at),
+});
+
+export async function listBookings(): Promise<Booking[]> {
+  const [brows, prows] = (await Promise.all([
+    sql()`select id, link, "at", name, mobile, email, room, svc_id, svc_name, rate, unit, "date",
+                 start_min, end_min, items, travel, disc_type, disc_val, gst, full_disc, promo,
+                 status, "option", rejected, data_delivery
+          from bookings order by "date" desc, start_min desc`,
+    sql()`select * from payments`,
+  ])) as [BookingRow[], PaymentRow[]];
+
+  const byBooking = new Map<string, Payment[]>();
+  for (const p of prows) {
+    const list = byBooking.get(p.booking_id) ?? [];
+    list.push(toPayment(p));
+    byBooking.set(p.booking_id, list);
+  }
+  return brows.map((r) => toBooking(r, byBooking.get(r.id) ?? []));
+}
+
+export async function getBooking(id: string): Promise<Booking | null> {
+  const brows = (await sql()`select id, link, "at", name, mobile, email, room, svc_id, svc_name, rate, unit, "date",
+                                    start_min, end_min, items, travel, disc_type, disc_val, gst, full_disc, promo,
+                                    status, "option", rejected, data_delivery
+                             from bookings where id = ${id}`) as BookingRow[];
+  if (!brows.length) return null;
+  const prows = (await sql()`select * from payments where booking_id = ${id}`) as PaymentRow[];
+  return toBooking(brows[0], prows.map(toPayment));
+}
+
+/** Looks a booking up by the secret link a client was sent. */
+export async function getBookingByLink(link: string): Promise<Booking | null> {
+  const brows = (await sql()`select id, link, "at", name, mobile, email, room, svc_id, svc_name, rate, unit, "date",
+                                    start_min, end_min, items, travel, disc_type, disc_val, gst, full_disc, promo,
+                                    status, "option", rejected, data_delivery
+                             from bookings where link = ${link}`) as BookingRow[];
+  if (!brows.length) return null;
+  const prows = (await sql()`select * from payments where booking_id = ${brows[0].id}`) as PaymentRow[];
+  return toBooking(brows[0], prows.map(toPayment));
+}
+
+/** The next free booking ID for a date: NPS-YYMMDD-01, -02, ... */
+export async function nextBookingId(date: string): Promise<string> {
+  const key = 'NPS-' + date.slice(2).replace(/-/g, '');
+  const rows = (await sql()`select id from bookings where id like ${key + '-%'}`) as { id: string }[];
+  const taken = new Set(rows.map((r) => r.id));
+  let n = 1;
+  while (taken.has(`${key}-${pad(n)}`)) n++;
+  return `${key}-${pad(n)}`;
+}
+
+/** Is the room free across [start,end) on this date? Re-checked on the server
+    so two staff members cannot double-book the same slot from two browsers. */
+export async function slotIsFree(
+  room: Booking['room'], date: string, start: number, end: number, exceptId?: string | null,
+): Promise<boolean> {
+  if (room === 'outdoor') return true;
+  // A booking may run past midnight, so also look at the day before and after.
+  const from = addDays(date, -1);
+  const to = addDays(date, 1);
+  const rows = (await sql()`select id, room, "date", start_min, end_min, status
+                            from bookings
+                            where room = ${room} and status <> 'cancelled'
+                              and "date" between ${from} and ${to}`) as
+    { id: string; room: Booking['room']; date: string; start_min: number; end_min: number; status: Booking['status'] }[];
+
+  const A = dayNum(date) * 1440 + start;
+  const Z = dayNum(date) * 1440 + end;
+  return !rows.some(
+    (r) =>
+      r.id !== exceptId &&
+      A < dayNum(r.date) * 1440 + r.end_min &&
+      Z > dayNum(r.date) * 1440 + r.start_min,
+  );
+}
+
+export async function createBooking(
+  id: string, draft: BookingDraft, adminId: string,
+): Promise<Booking> {
+  const now = Date.now();
+  const link = `${id}-${linkToken()}`;
+  await sql()`insert into bookings (id, link, "at", name, mobile, email, room, svc_id, svc_name, rate, unit,
+                "date", start_min, end_min, items, travel, disc_type, disc_val, gst, full_disc, promo,
+                status, "option", rejected, data_delivery, created_by, updated_at)
+              values (${id}, ${link}, ${now}, ${draft.name}, ${draft.mobile}, ${draft.email ?? ''}, ${draft.room},
+                ${draft.svcId}, ${draft.svcName}, ${draft.rate}, ${draft.unit}, ${draft.date},
+                ${draft.start}, ${draft.end}, ${JSON.stringify(draft.items)}::jsonb, ${draft.travel},
+                ${draft.discType}, ${draft.discVal}, ${draft.gst},
+                ${draft.fullDisc ? JSON.stringify(draft.fullDisc) : null}::jsonb,
+                ${draft.promo ? JSON.stringify(draft.promo) : null}::jsonb,
+                'active', null, false, null, ${adminId}, ${now})`;
+  return (await getBooking(id))!;
+}
+
+export async function updateBooking(
+  id: string, draft: BookingDraft, option: Booking['option'], status: Booking['status'], adminId: string,
+): Promise<Booking | null> {
+  await sql()`update bookings set
+                name = ${draft.name}, mobile = ${draft.mobile}, email = ${draft.email ?? ''},
+                room = ${draft.room}, svc_id = ${draft.svcId}, svc_name = ${draft.svcName},
+                rate = ${draft.rate}, unit = ${draft.unit}, "date" = ${draft.date},
+                start_min = ${draft.start}, end_min = ${draft.end},
+                items = ${JSON.stringify(draft.items)}::jsonb, travel = ${draft.travel},
+                disc_type = ${draft.discType}, disc_val = ${draft.discVal}, gst = ${draft.gst},
+                full_disc = ${draft.fullDisc ? JSON.stringify(draft.fullDisc) : null}::jsonb,
+                promo = ${draft.promo ? JSON.stringify(draft.promo) : null}::jsonb,
+                "option" = ${option}, status = ${status},
+                updated_at = ${Date.now()}, created_by = coalesce(created_by, ${adminId})
+              where id = ${id}`;
+  return getBooking(id);
+}
+
+export async function setBookingStatus(id: string, status: Booking['status']): Promise<void> {
+  await sql()`update bookings set status = ${status}, updated_at = ${Date.now()} where id = ${id}`;
+}
+
+export async function setBookingOption(id: string, option: Booking['option']): Promise<void> {
+  await sql()`update bookings set "option" = ${option}, updated_at = ${Date.now()} where id = ${id}`;
+}
+
+export async function setBookingPromo(id: string, promo: Promo | null): Promise<void> {
+  await sql()`update bookings set promo = ${promo ? JSON.stringify(promo) : null}::jsonb,
+              updated_at = ${Date.now()} where id = ${id}`;
+}
+
+export async function setRejected(id: string, rejected: boolean): Promise<void> {
+  await sql()`update bookings set rejected = ${rejected}, updated_at = ${Date.now()} where id = ${id}`;
+}
+
+export async function setDataDelivery(id: string, data: DataDelivery | null): Promise<void> {
+  await sql()`update bookings set data_delivery = ${data ? JSON.stringify(data) : null}::jsonb,
+              updated_at = ${Date.now()} where id = ${id}`;
+}
+
+/* ---------- payments ---------- */
+
+export async function addPayment(bookingId: string, p: Payment, adminId: string | null): Promise<void> {
+  await sql()`insert into payments (id, booking_id, amount, method, by_who, verified, "at", verified_at, verified_by, shot_url, shot_id)
+              values (${p.id}, ${bookingId}, ${p.amount}, ${p.method}, ${p.by}, ${p.verified}, ${p.at},
+                      ${p.verified ? p.at : null}, ${p.verified ? adminId : null}, ${p.shot ?? null}, ${p.shotId ?? null})`;
+}
+
+export async function getPayment(bookingId: string, paymentId: string): Promise<Payment | null> {
+  const rows = (await sql()`select * from payments where id = ${paymentId} and booking_id = ${bookingId}`) as PaymentRow[];
+  return rows.length ? toPayment(rows[0]) : null;
+}
+
+export async function verifyPayment(bookingId: string, paymentId: string, adminId: string): Promise<void> {
+  await sql()`update payments set verified = true, verified_at = ${Date.now()}, verified_by = ${adminId}
+              where id = ${paymentId} and booking_id = ${bookingId}`;
+}
+
+export async function deletePayment(bookingId: string, paymentId: string): Promise<void> {
+  await sql()`delete from payments where id = ${paymentId} and booking_id = ${bookingId}`;
+}
+
+/** Forget the screenshot once the payment has been checked. */
+export async function clearPaymentShot(bookingId: string, paymentId: string): Promise<void> {
+  await sql()`update payments set shot_url = null, shot_id = null
+              where id = ${paymentId} and booking_id = ${bookingId}`;
+}
+
+/* ---------- admins ---------- */
+
+type AdminRow = {
+  id: string; name: string; email: string; role: Role; active: boolean;
+  created_at: string | number; last_login_at: string | number | null; password_hash?: string;
+};
+
+const toAdmin = (r: AdminRow): Admin => ({
+  id: r.id, name: r.name, email: r.email, role: r.role, active: r.active,
+  createdAt: Number(r.created_at),
+  lastLoginAt: r.last_login_at == null ? null : Number(r.last_login_at),
+});
+
+export async function listAdmins(): Promise<Admin[]> {
+  const rows = (await sql()`select id, name, email, role, active, created_at, last_login_at
+                            from admins order by role, created_at`) as AdminRow[];
+  return rows.map(toAdmin);
+}
+
+export async function countAdmins(): Promise<number> {
+  const rows = (await sql()`select count(*)::int as n from admins`) as { n: number }[];
+  return rows[0]?.n ?? 0;
+}
+
+export async function findAdminByEmail(email: string): Promise<(Admin & { passwordHash: string }) | null> {
+  const rows = (await sql()`select * from admins where lower(email) = lower(${email})`) as AdminRow[];
+  if (!rows.length) return null;
+  return { ...toAdmin(rows[0]), passwordHash: rows[0].password_hash! };
+}
+
+export async function createAdmin(a: {
+  id: string; name: string; email: string; passwordHash: string; role: Role; createdBy: string | null;
+}): Promise<Admin> {
+  const now = Date.now();
+  await sql()`insert into admins (id, name, email, password_hash, role, active, created_at, created_by)
+              values (${a.id}, ${a.name}, ${a.email.toLowerCase()}, ${a.passwordHash}, ${a.role}, true, ${now}, ${a.createdBy})`;
+  return { id: a.id, name: a.name, email: a.email.toLowerCase(), role: a.role, active: true, createdAt: now, lastLoginAt: null };
+}
+
+export async function setAdminActive(id: string, active: boolean): Promise<void> {
+  await sql()`update admins set active = ${active} where id = ${id}`;
+  if (!active) await sql()`delete from sessions where admin_id = ${id}`;
+}
+
+export async function setAdminPassword(id: string, passwordHash: string): Promise<void> {
+  await sql()`update admins set password_hash = ${passwordHash} where id = ${id}`;
+  await sql()`delete from sessions where admin_id = ${id}`;
+}
+
+export async function deleteAdmin(id: string): Promise<void> {
+  await sql()`delete from admins where id = ${id}`;
+}
+
+export async function touchLogin(id: string): Promise<void> {
+  await sql()`update admins set last_login_at = ${Date.now()} where id = ${id}`;
+}
+
+/* ---------- sessions ---------- */
+
+export async function createSession(token: string, adminId: string, ttlMs: number): Promise<void> {
+  const now = Date.now();
+  await sql()`insert into sessions (token, admin_id, created_at, expires_at)
+              values (${token}, ${adminId}, ${now}, ${now + ttlMs})`;
+}
+
+export async function findSession(token: string): Promise<Admin | null> {
+  const rows = (await sql()`select a.id, a.name, a.email, a.role, a.active, a.created_at, a.last_login_at
+                            from sessions s join admins a on a.id = s.admin_id
+                            where s.token = ${token} and s.expires_at > ${Date.now()} and a.active = true`) as AdminRow[];
+  return rows.length ? toAdmin(rows[0]) : null;
+}
+
+export async function deleteSession(token: string): Promise<void> {
+  await sql()`delete from sessions where token = ${token}`;
+}
+
+export async function purgeSessions(): Promise<void> {
+  await sql()`delete from sessions where expires_at < ${Date.now()}`;
+}
