@@ -174,7 +174,7 @@ export default function People({ admin, notify }: { admin: Admin; notify: (t: st
                         <input id={'pw-' + a.id} type="password" value={newPw} autoComplete="new-password"
                           onChange={(e) => setNewPw(e.target.value)} placeholder="At least 10 characters" />
                       </div>
-                      <div className="f" style={{ alignSelf: 'end' }}>
+                      <div className="f" style={{ alignSelf: 'flex-end' }}>
                         <div className="acts">
                           <button className="btn sm" type="button" disabled={busy} onClick={() => savePassword(a.id)}>Save</button>
                           <button className="btn ghost sm" type="button" onClick={() => { setPwFor(null); setNewPw(''); }}>Cancel</button>
