@@ -15,8 +15,11 @@ import type { Booking, Room, Settings } from '@/lib/types';
 type Props = {
   bookings: Booking[];
   settings: Settings;
+  canDelete: boolean;
   onChanged: (b: Booking) => void;
+  onDeleted: (id: string) => void;
   onEdit: (id: string) => void;
+  onNewOnDay: (day: string) => void;
   openClientPage: (id: string) => void;
   notify: (text: string, bad?: boolean) => void;
   openId: string | null;
@@ -26,7 +29,7 @@ type Props = {
 const COLS_KEY = 'nps-cols4';
 
 export default function Bookings({
-  bookings, settings: S, onChanged, onEdit, openClientPage, notify, openId, setOpenId,
+  bookings, settings: S, canDelete, onChanged, onDeleted, onEdit, onNewOnDay, openClientPage, notify, openId, setOpenId,
 }: Props) {
   const today = todayStr();
   const [view, setView] = useState<'table' | 'cal' | 'day'>('table');
@@ -288,6 +291,9 @@ export default function Bookings({
           <span style={{ maxWidth: 260 }}>
             <DateButton value={day} onPick={setDay} ariaLabel="Choose day" />
           </span>
+          <button className="btn sm" type="button" style={{ marginLeft: 'auto' }} onClick={() => onNewOnDay(day)}>
+            + Add booking for {fDs(day)}
+          </button>
         </div>
       )}
 
@@ -297,9 +303,11 @@ export default function Bookings({
         <Drawer
           booking={open}
           settings={S}
+          canDelete={canDelete}
           initial={drawerInit}
           onClose={() => setOpenId(null)}
           onChanged={onChanged}
+          onDeleted={onDeleted}
           onEdit={onEdit}
           openClientPage={openClientPage}
           notify={notify}

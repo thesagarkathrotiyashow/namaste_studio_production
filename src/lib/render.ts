@@ -4,7 +4,7 @@
    Every value that comes from a person goes through esc(). */
 
 import {
-  addDays, esc, fD, fDs, fH, fT, fTn, inr, pad, r2, ROOMS, rc, dbtn,
+  addDays, esc, fD, fDs, fH, fT, fTn, inr, pad, r2, ROOMS, rc,
 } from './format';
 import {
   ACCT, balance, byAcct, calc, collected, confirmed, due, hrsOf, isFree, itemLabel,
@@ -296,7 +296,7 @@ export function renderCal(L: Booking[], month: string, today: string): string {
 /* ---------- one day, all three rooms ---------- */
 
 export function renderDay(S: Settings, all: Booking[], L: Booking[], day: string): string {
-  let h = `<div class="calbar"><h3>${esc(fD(day))}</h3><button class="mini" type="button" data-dd="-1">‹ Previous day</button><button type="button" class="datebtn" data-dp="day" aria-haspopup="dialog" aria-expanded="false" aria-label="Choose day">${dbtn(day, '')}</button><button class="mini" type="button" data-dd="1">Next day ›</button><button class="mini" type="button" data-dd="0">Today</button></div><div class="cols">`;
+  let h = `<div class="calbar"><h3>${esc(fD(day))}</h3><button class="mini" type="button" data-dd="-1">‹ Previous day</button><button class="mini" type="button" data-dd="1">Next day ›</button><button class="mini" type="button" data-dd="0">Today</button></div><div class="cols">`;
 
   for (const R of ['aura', 'void', 'outdoor'] as Room[]) {
     const bs = sortedBookings(L.filter((b) => b.room === R && b.status !== 'cancelled' && onDay(b, day)));

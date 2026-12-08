@@ -7,16 +7,18 @@ import {
   ACCT, balance, byAcct, calc, collected, confirmed, pays, stKey, uPays,
 } from '@/lib/money';
 import { PEN_ICON, renderLines, shotOk, stPill } from '@/lib/render';
-import { waBalLink, waConfirmLink, waLink } from '@/lib/wa';
+import { waBalLink, waBalMsg, waConfirmLink, waConfirmMsg, waLink, waMsg } from '@/lib/wa';
 import * as api from '@/lib/client';
 import type { Acct, Booking, Settings } from '@/lib/types';
 
 type Props = {
   booking: Booking;
   settings: Settings;
+  canDelete: boolean;
   initial?: { verify?: string | null; rec?: boolean; data?: boolean };
   onClose: () => void;
   onChanged: (b: Booking) => void;
+  onDeleted: (id: string) => void;
   onEdit: (id: string) => void;
   openClientPage: (id: string) => void;
   notify: (text: string, bad?: boolean) => void;
@@ -34,7 +36,7 @@ function useArm() {
 }
 
 export default function Drawer({
-  booking: b, settings: S, initial, onClose, onChanged, onEdit, openClientPage, notify,
+  booking: b, settings: S, canDelete, initial, onClose, onChanged, onDeleted, onEdit, openClientPage, notify,
 }: Props) {
   const today = todayStr();
   const c = calc(b);
@@ -44,7 +46,7 @@ export default function Drawer({
   const [verifyId, setVerifyId] = useState<string | null>(initial?.verify ?? null);
   const [showRec, setShowRec] = useState(Boolean(initial?.rec));
   const [showData, setShowData] = useState(Boolean(initial?.data));
-  const [note, setNote] = useState<{ text: string; link?: string } | null>(null);
+  const [note, setNote] = useState<{ text: string; link?: string; msg?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [armed, setArmed] = useArm();
 
@@ -93,7 +95,7 @@ export default function Drawer({
       setNote(
         withMessage
           ? { text: 'Payment verified. WhatsApp opened with the confirmation message for the client.' }
-          : { text: 'Payment verified.', link: waConfirmLink(S, b, pid) },
+          : { text: 'Payment verified.', link: waConfirmLink(S, b, pid), msg: waConfirmMsg(S, b, pid) },
       );
     });
 
@@ -122,6 +124,7 @@ export default function Drawer({
       setNote({
         text: `${inr(amount)} recorded as received in ${ACCT[recMethod].toLowerCase()}.`,
         link: waConfirmLink(S, booking, paymentId),
+        msg: waConfirmMsg(S, booking, paymentId),
       });
     } catch (e) {
       setRecErr(e instanceof Error ? e.message : 'Could not save that payment.');
@@ -145,6 +148,27 @@ export default function Drawer({
   const clearData = () =>
     run(() => api.saveDataDelivery(b.id, null), () => { setShowData(false); setNote({ text: 'Data details cleared.' }); });
 
+  async function copyWa(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      notify('WhatsApp message copied.');
+    } catch {
+      notify('Could not copy message here.', true);
+    }
+  }
+
+  async function deletePermanently() {
+    setBusy(true);
+    try {
+      await api.deleteBookingPermanently(b.id);
+      onDeleted(b.id);
+    } catch (e) {
+      notify(e instanceof Error ? e.message : 'Could not delete booking.', true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="dw" role="dialog" aria-modal="true" aria-labelledby="dw-t">
       <div className="dw-bg" onClick={onClose} />
@@ -158,9 +182,14 @@ export default function Drawer({
         {note && (
           <div className="dnote" role="status">
             <span>{note.text}</span>
-            {note.link && (
-              <a className="btn sm" href={note.link} target="_blank" rel="noopener">Send update on WhatsApp</a>
-            )}
+            <div className="acts">
+              {note.link && (
+                <a className="btn sm" href={note.link} target="_blank" rel="noopener">Send update on WhatsApp</a>
+              )}
+              {note.msg && (
+                <button className="btn ghost sm" type="button" onClick={() => copyWa(note.msg!)}>Copy message</button>
+              )}
+            </div>
           </div>
         )}
 
@@ -416,10 +445,16 @@ export default function Drawer({
               <span dangerouslySetInnerHTML={{ __html: PEN_ICON }} /> Edit booking
             </button>
             {k !== 'cancelled' && (
-              <a className="btn ghost sm" href={waLink(S, b)} target="_blank" rel="noopener">WhatsApp booking link</a>
+              <>
+                <a className="btn ghost sm" href={waLink(S, b)} target="_blank" rel="noopener">WhatsApp booking link</a>
+                <button className="btn ghost sm" type="button" onClick={() => copyWa(waMsg(S, b))}>Copy WhatsApp message</button>
+              </>
             )}
             {k === 'half' && (
-              <a className="btn ghost sm" href={waBalLink(S, b, bal)} target="_blank" rel="noopener">Remaining amount link</a>
+              <>
+                <a className="btn ghost sm" href={waBalLink(S, b, bal)} target="_blank" rel="noopener">Remaining amount link</a>
+                <button className="btn ghost sm" type="button" onClick={() => copyWa(waBalMsg(S, b, bal))}>Copy remaining message</button>
+              </>
             )}
             <button className="btn ghost sm" type="button" onClick={() => openClientPage(b.id)}>Open client page</button>
             {k === 'sent' && (
@@ -428,6 +463,16 @@ export default function Drawer({
                 onClick={() => (armed === 'cancel' ? run(() => api.cancelBooking(b.id)) : setArmed('cancel'))}
               >
                 {armed === 'cancel' ? 'Tap again to cancel' : 'Cancel booking'}
+              </button>
+            )}
+            {canDelete && (
+              <button
+                className={`btn sm ${armed === 'perm-del' ? 'danger-on' : 'ghost danger'}`}
+                type="button"
+                disabled={busy}
+                onClick={() => (armed === 'perm-del' ? deletePermanently() : setArmed('perm-del'))}
+              >
+                {armed === 'perm-del' ? 'Tap again to delete permanently' : 'Delete permanently'}
               </button>
             )}
           </div>

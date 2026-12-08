@@ -92,6 +92,24 @@ export const upiLink = (S: Settings, b: Booking, amt: number, mode: string) => {
   );
 };
 
+/** App-specific deep links built from a standard `upi://pay?...` URL. */
+export function upiAppLinks(upiHref: string) {
+  const q = upiHref.replace(/^upi:\/\/pay\?/, '');
+  return {
+    generic: upiHref,
+    android: {
+      gpay: `intent://pay?${q}#Intent;scheme=upi;package=com.google.android.apps.nbu.paisa.user;end;`,
+      phonepe: `intent://pay?${q}#Intent;scheme=upi;package=com.phonepe.app;end;`,
+      paytm: `intent://pay?${q}#Intent;scheme=upi;package=net.one97.paytm;end;`,
+    },
+    ios: {
+      gpay: `tez://upi/pay?${q}`,
+      phonepe: `phonepe://pay?${q}`,
+      paytm: `paytmmp://pay?${q}`,
+    },
+  };
+}
+
 /* ---- status, shared by the table, the day schedule and the detail panel ---- */
 export type StatusKey = 'sent' | 'check' | 'half' | 'full' | 'cancelled';
 

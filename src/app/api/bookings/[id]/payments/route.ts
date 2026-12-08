@@ -1,6 +1,6 @@
 import { bad, body, fail, ok } from '@/lib/api';
 import { requireAdmin } from '@/lib/auth';
-import { addPayment, getBooking, setBookingOption, setRejected } from '@/lib/repo';
+import { addPayment, getBooking, logAudit, setBookingOption, setRejected } from '@/lib/repo';
 import { ACCT, balance, calc, confirmed } from '@/lib/money';
 import { r2 } from '@/lib/format';
 import { uid } from '@/lib/format';
@@ -56,8 +56,19 @@ export async function POST(req: Request, { params }: Ctx) {
     };
     await addPayment(id, payment, admin.id);
     await setRejected(id, false);
+    const updated = await getBooking(id);
+    await logAudit({
+      actorId: admin.id,
+      actorName: admin.name,
+      actorRole: admin.role,
+      action: 'payment.recorded',
+      entityType: 'booking',
+      entityId: id,
+      summary: `Recorded ₹${amount} (${ACCT[method]}) on ${id}`,
+      afterData: payment,
+    });
 
-    return ok({ booking: await getBooking(id), paymentId: payment.id }, 201);
+    return ok({ booking: updated, paymentId: payment.id }, 201);
   } catch (e) {
     return fail(e);
   }

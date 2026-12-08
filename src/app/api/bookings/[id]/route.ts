@@ -1,7 +1,8 @@
 import { bad, body, fail, ok } from '@/lib/api';
-import { requireAdmin } from '@/lib/auth';
+import { requireAdmin, requireSuperAdmin } from '@/lib/auth';
+import { destroyImage } from '@/lib/cloudinary';
 import {
-  getBooking, getSettings, setBookingStatus, setDataDelivery, slotIsFree, updateBooking,
+  deleteBooking, getBooking, getSettings, logAudit, setBookingStatus, setDataDelivery, slotIsFree, updateBooking,
 } from '@/lib/repo';
 import { parseDraft, type DraftInput } from '@/lib/validate';
 import type { DataDelivery } from '@/lib/types';
@@ -41,6 +42,19 @@ export async function PUT(req: Request, { params }: Ctx) {
     const option = input.option === 'full' || input.option === 'half' ? input.option : null;
     const status = input.status === 'cancelled' ? 'cancelled' : 'active';
     const booking = await updateBooking(id, d, option, status, admin.id);
+    if (booking) {
+      await logAudit({
+        actorId: admin.id,
+        actorName: admin.name,
+        actorRole: admin.role,
+        action: 'booking.updated',
+        entityType: 'booking',
+        entityId: id,
+        summary: `Updated booking ${id} (${booking.name}, ${booking.date})`,
+        beforeData: existing,
+        afterData: booking,
+      });
+    }
     return ok({ booking });
   } catch (e) {
     return fail(e);
@@ -50,7 +64,7 @@ export async function PUT(req: Request, { params }: Ctx) {
 /** Small changes from the bookings table: cancel, or the data-delivery note. */
 export async function PATCH(req: Request, { params }: Ctx) {
   try {
-    await requireAdmin();
+    const admin = await requireAdmin();
     const { id } = await params;
     const existing = await getBooking(id);
     if (!existing) return bad('That booking no longer exists.', 404);
@@ -79,7 +93,64 @@ export async function PATCH(req: Request, { params }: Ctx) {
       return bad('Unknown action.');
     }
 
-    return ok({ booking: await getBooking(id) });
+    const updated = await getBooking(id);
+    const actionName =
+      input.action === 'cancel'
+        ? 'booking.cancelled'
+        : input.action === 'reopen'
+          ? 'booking.reopened'
+          : 'booking.data_updated';
+    const summary =
+      input.action === 'cancel'
+        ? `Cancelled booking ${id}`
+        : input.action === 'reopen'
+          ? `Reopened booking ${id}`
+          : input.data === null
+            ? `Cleared data delivery on ${id}`
+            : `Updated data delivery on ${id}`;
+    await logAudit({
+      actorId: admin.id,
+      actorName: admin.name,
+      actorRole: admin.role,
+      action: actionName,
+      entityType: 'booking',
+      entityId: id,
+      summary,
+      beforeData: existing,
+      afterData: updated,
+    });
+
+    return ok({ booking: updated });
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/** Permanent deletion. Super admin only; destroys any payment screenshots first. */
+export async function DELETE(_req: Request, { params }: Ctx) {
+  try {
+    const admin = await requireSuperAdmin();
+    const { id } = await params;
+    const existing = await getBooking(id);
+    if (!existing) return bad('That booking no longer exists.', 404);
+
+    for (const p of existing.payments) {
+      if (p.shotId) await destroyImage(p.shotId);
+    }
+
+    await logAudit({
+      actorId: admin.id,
+      actorName: admin.name,
+      actorRole: admin.role,
+      action: 'booking.deleted_permanently',
+      entityType: 'booking',
+      entityId: id,
+      summary: `Permanently deleted booking ${id} (${existing.name}, ${existing.date})`,
+      beforeData: existing,
+    });
+
+    await deleteBooking(id);
+    return ok({ deleted: true, id });
   } catch (e) {
     return fail(e);
   }

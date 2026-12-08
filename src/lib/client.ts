@@ -1,7 +1,7 @@
 /* The browser's side of the API. Every call goes through here, so errors
    are reported the same way everywhere. */
 
-import type { Admin, Booking, DataDelivery, Settings } from './types';
+import type { Admin, AuditLog, BackupSummary, Booking, DataDelivery, Settings } from './types';
 import type { PublicView } from './public-view';
 
 export class ApiError extends Error {
@@ -69,6 +69,9 @@ export const saveBooking = (id: string, draft: unknown) =>
 export const cancelBooking = (id: string) =>
   send('/bookings/' + id, 'PATCH', { action: 'cancel' }) as Promise<{ booking: Booking }>;
 
+export const deleteBookingPermanently = (id: string) =>
+  send('/bookings/' + id, 'DELETE') as Promise<{ deleted: true; id: string }>;
+
 export const saveDataDelivery = (id: string, data: DataDelivery | null) =>
   send('/bookings/' + id, 'PATCH', { action: 'data', data }) as Promise<{ booking: Booking }>;
 
@@ -88,6 +91,13 @@ export const deleteScreenshot = (id: string, pid: string) =>
 
 export const saveSettings = (settings: Settings) =>
   send('/settings', 'PUT', settings) as Promise<{ settings: Settings; canEditUpi: boolean }>;
+
+/* ---- backups and activity log (super admin) ---- */
+export const loadBackups = () =>
+  call<{ backups: BackupSummary[]; logs: AuditLog[]; mailReady: boolean }>('/backups');
+
+export const runBackupNow = () =>
+  send('/backups', 'POST') as Promise<{ backup: BackupSummary; emailedTo: string | null }>;
 
 /* ---- people with access ---- */
 export const loadAdmins = () => call<{ admins: Admin[]; canManage: boolean }>('/admins');

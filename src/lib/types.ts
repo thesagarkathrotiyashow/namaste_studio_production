@@ -129,3 +129,47 @@ export type Session = { admin: Admin };
 
 /** A service row flattened for the room being booked. */
 export type SvcChoice = { id: string; name: string; price: number; unit: 'hour' | 'fixed' };
+
+export type BackupCounts = {
+  bookings: number;
+  payments: number;
+  admins: number;
+};
+
+export type BackupSummary = {
+  id: string;
+  backupDate: string;
+  createdAt: number;
+  trigger: 'auto' | 'manual';
+  counts: BackupCounts;
+  sizeBytes: number;
+  emailedTo: string | null;
+  createdBy: string | null;
+};
+
+export type BackupPayload = {
+  version: number;
+  exportedAt: number;
+  backupDate: string;
+  settings: Settings;
+  bookings: Booking[];
+  admins: Admin[];
+};
+
+export type BackupRecord = BackupSummary & {
+  data: BackupPayload;
+};
+
+export type AuditLog = {
+  id: string;
+  at: number;
+  actorId: string | null;
+  actorName: string;
+  actorRole: string | null;
+  action: string;
+  entityType: string;
+  entityId: string;
+  summary: string;
+  beforeData: unknown;
+  afterData: unknown;
+};

@@ -1,6 +1,6 @@
 import { bad, body, fail, ok } from '@/lib/api';
 import { hashPassword, newId, requireAdmin, requireSuperAdmin, isSuper } from '@/lib/auth';
-import { createAdmin, findAdminByEmail, listAdmins } from '@/lib/repo';
+import { createAdmin, findAdminByEmail, listAdmins, logAudit } from '@/lib/repo';
 import type { Role } from '@/lib/types';
 
 /** Any admin can see who else has access; only a super admin can change it. */
@@ -35,6 +35,16 @@ export async function POST(req: Request) {
       passwordHash: await hashPassword(password),
       role,
       createdBy: me.id,
+    });
+    await logAudit({
+      actorId: me.id,
+      actorName: me.name,
+      actorRole: me.role,
+      action: 'admin.created',
+      entityType: 'admin',
+      entityId: admin.id,
+      summary: `Added ${role === 'super_admin' ? 'super admin' : 'admin'} ${admin.name} (${admin.email})`,
+      afterData: admin,
     });
     return ok({ admin }, 201);
   } catch (e) {

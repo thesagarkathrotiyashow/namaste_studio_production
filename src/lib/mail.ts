@@ -23,7 +23,19 @@ export const mailFrom = () => str(process.env.MAIL_FROM) || user();
 /** True once the mailbox is set up. Until then, no codes are asked for. */
 export const mailReady = () => Boolean(host() && user() && pass() && mailFrom());
 
-export type Mail = { to: string; subject: string; text: string; html: string };
+export type MailAttachment = {
+  filename: string;
+  content: string | Buffer;
+  contentType?: string;
+};
+
+export type Mail = {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+  attachments?: MailAttachment[];
+};
 
 /* One transport, reused. Serverless keeps a warm instance around between
    requests, so the connection is not rebuilt for every sign-in. */
@@ -45,10 +57,10 @@ async function getTransport(): Promise<Transporter> {
   return transport;
 }
 
-export async function sendMail({ to, subject, text, html }: Mail): Promise<void> {
+export async function sendMail({ to, subject, text, html, attachments }: Mail): Promise<void> {
   if (!mailReady()) throw new Error('Email is not set up yet.');
   const t = await getTransport();
-  await t.sendMail({ from: mailFrom(), to, subject, text, html });
+  await t.sendMail({ from: mailFrom(), to, subject, text, html, attachments });
 }
 
 /** Checks the mailbox details without sending anything. */

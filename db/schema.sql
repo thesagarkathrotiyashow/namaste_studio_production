@@ -98,3 +98,35 @@ create table if not exists login_codes (
 );
 create index if not exists login_codes_admin_idx on login_codes (admin_id);
 create index if not exists login_codes_expiry_idx on login_codes (expires_at);
+
+-- Daily full JSON snapshots of bookings, payments, settings and staff accounts.
+create table if not exists backups (
+  id          text primary key,
+  backup_date text not null,
+  created_at  bigint not null,
+  trigger     text not null check (trigger in ('auto', 'manual')),
+  counts      jsonb not null,
+  data        jsonb not null,
+  size_bytes  integer not null,
+  emailed_to  text,
+  created_by  text
+);
+create index if not exists backups_date_idx on backups (backup_date desc, created_at desc);
+
+-- Activity trail: records every create, edit, payment action, settings update
+-- and permanent deletion with before/after snapshots.
+create table if not exists audit_logs (
+  id          text primary key,
+  at          bigint not null,
+  actor_id    text,
+  actor_name  text not null,
+  actor_role  text,
+  action      text not null,
+  entity_type text not null,
+  entity_id   text not null,
+  summary     text not null,
+  before_data jsonb,
+  after_data  jsonb
+);
+create index if not exists audit_logs_at_idx on audit_logs (at desc);
+create index if not exists audit_logs_entity_idx on audit_logs (entity_type, entity_id);

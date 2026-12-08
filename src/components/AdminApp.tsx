@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import Backups from './Backups';
 import Bookings from './Bookings';
 import ClientPage from './ClientPage';
 import NewBooking from './NewBooking';
@@ -11,14 +12,15 @@ import * as api from '@/lib/client';
 import { ADMIN_PATH, bookingLink } from '@/lib/site';
 import type { Admin, Booking, Settings } from '@/lib/types';
 
-type Tab = 'new' | 'client' | 'bookings' | 'settings' | 'people';
+type Tab = 'new' | 'client' | 'bookings' | 'settings' | 'people' | 'backups';
 
-const TABS: [Tab, string][] = [
+const TABS: [Tab, string, boolean?][] = [
   ['new', 'New booking'],
   ['client', 'Client page'],
   ['bookings', 'All bookings'],
   ['settings', 'Settings and prices'],
   ['people', 'People with access'],
+  ['backups', 'Backups and activity', true],
 ];
 
 
@@ -29,8 +31,10 @@ export default function AdminApp({ admin }: { admin: Admin }) {
   const [fatal, setFatal] = useState('');
   const [note, setNote] = useState<Note>(null);
   const [editing, setEditing] = useState<Booking | null>(null);
+  const [presetDate, setPresetDate] = useState<string | null>(null);
   const [clientId, setClientId] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
+  const superAdmin = admin.role === 'super_admin';
 
   const notify = useCallback((text: string, bad = false) => setNote({ text, bad }), []);
 
@@ -53,6 +57,14 @@ export default function AdminApp({ admin }: { admin: Admin }) {
     setEditing((cur) => (cur && cur.id === b.id ? b : cur));
   }, []);
 
+  const onDeleted = useCallback((id: string) => {
+    setBookings((prev) => (prev ? prev.filter((x) => x.id !== id) : prev));
+    setOpenId((cur) => (cur === id ? null : cur));
+    setEditing((cur) => (cur && cur.id === id ? null : cur));
+    setClientId((cur) => (cur === id ? null : cur));
+    notify(`Booking ${id} deleted permanently.`);
+  }, [notify]);
+
   const go = (t: Tab) => {
     setTab(t);
     window.scrollTo(0, 0);
@@ -62,7 +74,15 @@ export default function AdminApp({ admin }: { admin: Admin }) {
     const b = bookings?.find((x) => x.id === id);
     if (!b) return;
     setOpenId(null);
+    setPresetDate(null);
     setEditing(b);
+    go('new');
+  };
+
+  const newOnDay = (day: string) => {
+    setOpenId(null);
+    setEditing(null);
+    setPresetDate(day);
     go('new');
   };
 
@@ -103,8 +123,10 @@ export default function AdminApp({ admin }: { admin: Admin }) {
             settings={settings}
             bookings={bookings}
             editing={editing}
+            presetDate={presetDate}
             onSaved={(b, edited) => {
               onChanged(b);
+              setPresetDate(null);
               if (edited) setEditing(null);
               notify(edited ? `Booking ${b.id} updated.` : `Booking ${b.id} saved.`);
             }}
@@ -126,8 +148,11 @@ export default function AdminApp({ admin }: { admin: Admin }) {
           <Bookings
             bookings={bookings}
             settings={settings}
+            canDelete={superAdmin}
             onChanged={onChanged}
+            onDeleted={onDeleted}
             onEdit={startEdit}
+            onNewOnDay={newOnDay}
             openClientPage={openClientPage}
             notify={notify}
             openId={openId}
@@ -144,6 +169,8 @@ export default function AdminApp({ admin }: { admin: Admin }) {
         )}
 
         {tab === 'people' && <People admin={admin} notify={notify} />}
+
+        {tab === 'backups' && superAdmin && <Backups notify={notify} />}
       </main>
       <Toast note={note} clear={() => setNote(null)} />
     </>
@@ -184,7 +211,7 @@ function Header({
           </button>
         </span>
         <nav className="tabs" role="tablist">
-          {TABS.map(([t, label]) => (
+          {TABS.filter(([, , superOnly]) => !superOnly || admin.role === 'super_admin').map(([t, label]) => (
             <button
               key={t} role="tab" aria-selected={tab === t} onClick={() => go(t)}
             >

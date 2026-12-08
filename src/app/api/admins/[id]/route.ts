@@ -1,6 +1,6 @@
 import { bad, body, fail, ok } from '@/lib/api';
 import { hashPassword, requireSuperAdmin } from '@/lib/auth';
-import { deleteAdmin, listAdmins, setAdminActive, setAdminPassword } from '@/lib/repo';
+import { deleteAdmin, listAdmins, logAudit, setAdminActive, setAdminPassword } from '@/lib/repo';
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -22,10 +22,28 @@ export async function PATCH(req: Request, { params }: Ctx) {
         return bad('Keep at least one super admin with access.');
       }
       await setAdminActive(id, active);
+      await logAudit({
+        actorId: me.id,
+        actorName: me.name,
+        actorRole: me.role,
+        action: active ? 'admin.enabled' : 'admin.disabled',
+        entityType: 'admin',
+        entityId: id,
+        summary: `${active ? 'Enabled' : 'Disabled'} access for ${target.name} (${target.email})`,
+      });
     } else if (input.action === 'password') {
       const password = input.password ?? '';
       if (password.length < 10) return bad('Choose a password of at least 10 characters.');
       await setAdminPassword(id, await hashPassword(password));
+      await logAudit({
+        actorId: me.id,
+        actorName: me.name,
+        actorRole: me.role,
+        action: 'admin.password_reset',
+        entityType: 'admin',
+        entityId: id,
+        summary: `Reset password for ${target.name} (${target.email})`,
+      });
     } else {
       return bad('Unknown action.');
     }
@@ -49,6 +67,16 @@ export async function DELETE(_req: Request, { params }: Ctx) {
     }
 
     await deleteAdmin(id);
+    await logAudit({
+      actorId: me.id,
+      actorName: me.name,
+      actorRole: me.role,
+      action: 'admin.deleted',
+      entityType: 'admin',
+      entityId: id,
+      summary: `Removed ${target.name} (${target.email})`,
+      beforeData: target,
+    });
     return ok({ admins: await listAdmins() });
   } catch (e) {
     return fail(e);

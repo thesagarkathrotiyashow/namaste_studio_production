@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Qr from './Qr';
 import { fD, fH, fT, fTn, inr, r2, ROOMS, rc } from '@/lib/format';
+import { upiAppLinks } from '@/lib/money';
 import { renderLines } from '@/lib/render';
 import * as api from '@/lib/client';
 import type { PublicView } from '@/lib/public-view';
@@ -61,7 +62,16 @@ export default function ClientPage({
   const [promoText, setPromoText] = useState('');
   const [promoErr, setPromoErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [copiedUpi, setCopiedUpi] = useState(false);
+  const [platform, setPlatform] = useState<'android' | 'ios' | 'desktop'>('desktop');
   const payRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const ua = navigator.userAgent || '';
+    if (/iPad|iPhone|iPod/i.test(ua)) setPlatform('ios');
+    else if (/Android/i.test(ua)) setPlatform('android');
+    else setPlatform('desktop');
+  }, []);
 
   useEffect(() => {
     if (initial || notFound) return;
@@ -233,15 +243,51 @@ export default function ClientPage({
     if (!pay.upi) {
       return <p className="warn">The studio hasn&apos;t added a UPI ID for this payment yet. Please call {studio.phone}.</p>;
     }
+    const apps = upiAppLinks(upiHref);
+    const links = platform === 'ios' ? apps.ios : apps.android;
+
+    async function copyUpi() {
+      try {
+        await navigator.clipboard.writeText(pay.upi);
+        setCopiedUpi(true);
+        setTimeout(() => setCopiedUpi(false), 3000);
+      } catch {
+        setCopiedUpi(false);
+      }
+    }
+
     return (
       <div className="qr">
         <Qr value={upiHref} />
         <div className="big">{inr(amount)}</div>
         <p style={{ margin: 0 }}>to <strong>{pay.pn}</strong></p>
-        <p className="hint">{pay.upi}</p>
-        <p className="hint" style={{ marginTop: 6 }}>
-          Scan with GPay, PhonePe, Paytm or any UPI app. On your phone? <a href={upiHref}>Open UPI app</a>
-        </p>
+        <div className="upicopy">
+          <span className="hint">{pay.upi}</span>
+          <button type="button" className="mini" style={{ margin: 0 }} onClick={copyUpi}>
+            {copiedUpi ? 'Copied UPI ID' : 'Copy UPI ID'}
+          </button>
+        </div>
+
+        {platform !== 'desktop' ? (
+          <div className="upiapps">
+            <span className="hint">Tap to open your UPI app directly:</span>
+            <div className="upibtns">
+              <a className="btn sm ghost" href={links.gpay}>Google Pay</a>
+              <a className="btn sm ghost" href={links.phonepe}>PhonePe</a>
+              <a className="btn sm ghost" href={links.paytm}>Paytm</a>
+              {platform === 'android' && (
+                <a className="btn sm" href={apps.generic}>Other UPI app</a>
+              )}
+            </div>
+            <span className="hint">
+              If a direct app button doesn&apos;t respond, copy the UPI ID above or scan the QR from your UPI app.
+            </span>
+          </div>
+        ) : (
+          <p className="hint" style={{ marginTop: 6 }}>
+            Scan this QR with GPay, PhonePe, Paytm or any UPI app on your phone.
+          </p>
+        )}
       </div>
     );
   };

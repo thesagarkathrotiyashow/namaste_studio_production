@@ -1,6 +1,6 @@
 import { bad, body, fail, ok } from '@/lib/api';
 import { isSuper, requireAdmin } from '@/lib/auth';
-import { getSettings, saveSettings } from '@/lib/repo';
+import { getSettings, logAudit, saveSettings } from '@/lib/repo';
 import { parseSettings } from '@/lib/settings-validate';
 
 export async function GET() {
@@ -25,6 +25,17 @@ export async function PUT(req: Request) {
     if (!parsed.ok) return bad(parsed.error);
 
     await saveSettings(parsed.settings, admin.id);
+    await logAudit({
+      actorId: admin.id,
+      actorName: admin.name,
+      actorRole: admin.role,
+      action: 'settings.updated',
+      entityType: 'settings',
+      entityId: '1',
+      summary: `${admin.name} updated studio settings and prices`,
+      beforeData: current,
+      afterData: parsed.settings,
+    });
     return ok({ settings: parsed.settings, canEditUpi });
   } catch (e) {
     return fail(e);

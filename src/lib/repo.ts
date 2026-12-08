@@ -4,7 +4,10 @@ import { sql } from './db';
 import { DEFAULT_SETTINGS } from './defaults';
 import { addDays, dayNum, pad } from './format';
 import { randomBytes } from 'node:crypto';
-import type { Admin, Booking, BookingDraft, DataDelivery, Payment, Promo, Role, Settings } from './types';
+import type {
+  Admin, AuditLog, BackupCounts, BackupPayload, BackupRecord, BackupSummary,
+  Booking, BookingDraft, DataDelivery, Payment, Promo, Role, Settings,
+} from './types';
 
 /** The random tail of a client's link. Lower-case and digits, no lookalikes,
     so it survives being read aloud over the phone. */
@@ -226,6 +229,10 @@ export async function setDataDelivery(id: string, data: DataDelivery | null): Pr
               updated_at = ${Date.now()} where id = ${id}`;
 }
 
+export async function deleteBooking(id: string): Promise<void> {
+  await sql()`delete from bookings where id = ${id}`;
+}
+
 /* ---------- payments ---------- */
 
 export async function addPayment(bookingId: string, p: Payment, adminId: string | null): Promise<void> {
@@ -418,4 +425,191 @@ export async function replaceLoginCode(id: string, codeHash: string, ttlMs: numb
 
 export async function deleteLoginCode(id: string): Promise<void> {
   await sql()`delete from login_codes where id = ${id}`;
+}
+
+/* ---------- audit logs ---------- */
+
+type AuditRow = {
+  id: string;
+  at: string | number;
+  actor_id: string | null;
+  actor_name: string;
+  actor_role: string | null;
+  action: string;
+  entity_type: string;
+  entity_id: string;
+  summary: string;
+  before_data: unknown;
+  after_data: unknown;
+};
+
+const toAudit = (r: AuditRow): AuditLog => ({
+  id: r.id,
+  at: Number(r.at),
+  actorId: r.actor_id,
+  actorName: r.actor_name,
+  actorRole: r.actor_role,
+  action: r.action,
+  entityType: r.entity_type,
+  entityId: r.entity_id,
+  summary: r.summary,
+  beforeData: r.before_data ?? null,
+  afterData: r.after_data ?? null,
+});
+
+/** Records an activity entry. Never throws so a missing migration never blocks booking operations. */
+export async function logAudit(entry: {
+  actorId?: string | null;
+  actorName: string;
+  actorRole?: string | null;
+  action: string;
+  entityType: string;
+  entityId: string;
+  summary: string;
+  beforeData?: unknown;
+  afterData?: unknown;
+}): Promise<void> {
+  try {
+    const id = 'aud_' + randomBytes(9).toString('base64url');
+    await sql()`insert into audit_logs
+                  (id, "at", actor_id, actor_name, actor_role, action, entity_type, entity_id, summary, before_data, after_data)
+                values (
+                  ${id}, ${Date.now()}, ${entry.actorId ?? null}, ${entry.actorName}, ${entry.actorRole ?? null},
+                  ${entry.action}, ${entry.entityType}, ${entry.entityId}, ${entry.summary},
+                  ${entry.beforeData !== undefined ? JSON.stringify(entry.beforeData) : null}::jsonb,
+                  ${entry.afterData !== undefined ? JSON.stringify(entry.afterData) : null}::jsonb
+                )`;
+  } catch (e) {
+    console.error('[audit] logAudit failed', e);
+  }
+}
+
+export async function listAuditLogs(limit = 100): Promise<AuditLog[]> {
+  try {
+    const rows = (await sql()`select id, "at", actor_id, actor_name, actor_role, action, entity_type, entity_id,
+                                     summary, before_data, after_data
+                              from audit_logs order by "at" desc limit ${limit}`) as AuditRow[];
+    return rows.map(toAudit);
+  } catch (e) {
+    console.error('[audit] listAuditLogs failed', e);
+    return [];
+  }
+}
+
+/* ---------- backups ---------- */
+
+type BackupRow = {
+  id: string;
+  backup_date: string;
+  created_at: string | number;
+  trigger: 'auto' | 'manual';
+  counts: BackupCounts;
+  data?: BackupPayload;
+  size_bytes: number;
+  emailed_to: string | null;
+  created_by: string | null;
+};
+
+const toBackupSummary = (r: BackupRow): BackupSummary => ({
+  id: r.id,
+  backupDate: r.backup_date,
+  createdAt: Number(r.created_at),
+  trigger: r.trigger,
+  counts: r.counts,
+  sizeBytes: Number(r.size_bytes),
+  emailedTo: r.emailed_to,
+  createdBy: r.created_by,
+});
+
+export async function hasBackupForDate(backupDate: string): Promise<boolean> {
+  const rows = (await sql()`select 1 as ok from backups
+                            where backup_date = ${backupDate} and trigger = 'auto'
+                            limit 1`) as { ok: number }[];
+  return rows.length > 0;
+}
+
+export async function createBackupSnapshot(opts: {
+  backupDate: string;
+  trigger: 'auto' | 'manual';
+  createdBy?: string | null;
+  retainCount?: number;
+}): Promise<{ backup: BackupRecord; created: boolean }> {
+  const now = Date.now();
+  const [bookings, settings, admins] = await Promise.all([
+    listBookings(),
+    getSettings(),
+    listAdmins(),
+  ]);
+  const counts: BackupCounts = {
+    bookings: bookings.length,
+    payments: bookings.reduce((sum, b) => sum + b.payments.length, 0),
+    admins: admins.length,
+  };
+  const payload: BackupPayload = {
+    version: 1,
+    exportedAt: now,
+    backupDate: opts.backupDate,
+    settings,
+    bookings,
+    admins,
+  };
+  const json = JSON.stringify(payload);
+  const sizeBytes = Buffer.byteLength(json, 'utf8');
+  const id =
+    opts.trigger === 'auto'
+      ? `bak_auto_${opts.backupDate.replace(/-/g, '')}`
+      : `bak_${opts.backupDate.replace(/-/g, '')}_${randomBytes(4).toString('hex')}`;
+
+  const inserted = (await sql()`insert into backups (id, backup_date, created_at, trigger, counts, data, size_bytes, emailed_to, created_by)
+                                  values (${id}, ${opts.backupDate}, ${now}, ${opts.trigger}, ${JSON.stringify(counts)}::jsonb,
+                                          ${json}::jsonb, ${sizeBytes}, null, ${opts.createdBy ?? null})
+                                  on conflict (id) do nothing
+                                  returning id`) as { id: string }[];
+
+  if (!inserted.length) {
+    const existing = await getBackup(id);
+    if (existing) return { backup: existing, created: false };
+  }
+
+  const retain = opts.retainCount ?? 90;
+  await sql()`delete from backups
+              where id in (
+                select id from backups order by created_at desc offset ${retain}
+              )`;
+
+  return {
+    created: true,
+    backup: {
+      id,
+      backupDate: opts.backupDate,
+      createdAt: now,
+      trigger: opts.trigger,
+      counts,
+      sizeBytes,
+      emailedTo: null,
+      createdBy: opts.createdBy ?? null,
+      data: payload,
+    },
+  };
+}
+
+export async function setBackupEmailed(id: string, emailedTo: string): Promise<void> {
+  await sql()`update backups set emailed_to = ${emailedTo} where id = ${id}`;
+}
+
+export async function listBackups(limit = 30): Promise<BackupSummary[]> {
+  try {
+    const rows = (await sql()`select id, backup_date, created_at, trigger, counts, size_bytes, emailed_to, created_by
+                              from backups order by created_at desc limit ${limit}`) as BackupRow[];
+    return rows.map(toBackupSummary);
+  } catch (e) {
+    console.error('[backups] listBackups failed', e);
+    return [];
+  }
+}
+
+export async function getBackup(id: string): Promise<BackupRecord | null> {
+  const rows = (await sql()`select * from backups where id = ${id}`) as BackupRow[];
+  if (!rows.length || !rows[0].data) return null;
+  return { ...toBackupSummary(rows[0]), data: rows[0].data };
 }

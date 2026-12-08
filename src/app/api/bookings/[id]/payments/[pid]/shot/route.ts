@@ -1,6 +1,6 @@
 import { bad, fail, ok } from '@/lib/api';
 import { requireAdmin } from '@/lib/auth';
-import { clearPaymentShot, getBooking, getPayment } from '@/lib/repo';
+import { clearPaymentShot, getBooking, getPayment, logAudit } from '@/lib/repo';
 import { destroyImage } from '@/lib/cloudinary';
 
 type Ctx = { params: Promise<{ id: string; pid: string }> };
@@ -12,7 +12,7 @@ type Ctx = { params: Promise<{ id: string; pid: string }> };
  */
 export async function DELETE(_req: Request, { params }: Ctx) {
   try {
-    await requireAdmin();
+    const admin = await requireAdmin();
     const { id, pid } = await params;
     const payment = await getPayment(id, pid);
     if (!payment) return bad('That payment is no longer there.', 404);
@@ -20,6 +20,15 @@ export async function DELETE(_req: Request, { params }: Ctx) {
 
     if (payment.shotId) await destroyImage(payment.shotId);
     await clearPaymentShot(id, pid);
+    await logAudit({
+      actorId: admin.id,
+      actorName: admin.name,
+      actorRole: admin.role,
+      action: 'payment.screenshot_deleted',
+      entityType: 'booking',
+      entityId: id,
+      summary: `Deleted payment screenshot for ₹${payment.amount} on ${id}`,
+    });
     return ok({ booking: await getBooking(id) });
   } catch (e) {
     return fail(e);

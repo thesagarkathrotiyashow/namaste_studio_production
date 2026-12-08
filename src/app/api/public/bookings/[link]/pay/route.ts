@@ -1,6 +1,8 @@
+import { after } from 'next/server';
 import { bad, body, fail, ok } from '@/lib/api';
 import { uid, r2 } from '@/lib/format';
-import { addPayment, getBookingByLink, getSettings, setBookingOption, setRejected } from '@/lib/repo';
+import { ensureDailyAutoBackup } from '@/lib/backup';
+import { addPayment, getBookingByLink, getSettings, logAudit, setBookingOption, setRejected } from '@/lib/repo';
 import { acctFor, balance, calc, confirmed, uPays } from '@/lib/money';
 import { uploadImage, cloudinaryReady } from '@/lib/cloudinary';
 import { publicView } from '@/lib/public-view';
@@ -64,8 +66,19 @@ export async function POST(req: Request, { params }: Ctx) {
     };
     await addPayment(booking.id, payment, null);
     await setRejected(booking.id, false);
+    await logAudit({
+      actorId: null,
+      actorName: `Client (${booking.name})`,
+      actorRole: 'client',
+      action: 'payment.submitted_by_client',
+      entityType: 'booking',
+      entityId: booking.id,
+      summary: `Client uploaded screenshot for ₹${payment.amount} on ${booking.id}`,
+      afterData: payment,
+    });
 
     const fresh = await getBookingByLink(link);
+    after(() => ensureDailyAutoBackup());
     return ok({ view: publicView(settings, fresh!) }, 201);
   } catch (e) {
     return fail(e);

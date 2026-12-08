@@ -15,6 +15,7 @@ type Props = {
   settings: Settings;
   bookings: Booking[];
   editing: Booking | null;
+  presetDate?: string | null;
   onSaved: (b: Booking, edited: boolean) => void;
   onCancelEdit: () => void;
   openClientPage: (id: string) => void;
@@ -24,7 +25,7 @@ type Props = {
 const blankErrors = { name: '', mobile: '', date: '', time: '', rate: '', disc: '', gst: '' };
 
 export default function NewBooking({
-  settings: S, bookings, editing, onSaved, onCancelEdit, openClientPage, openDetail,
+  settings: S, bookings, editing, presetDate, onSaved, onCancelEdit, openClientPage, openDetail,
 }: Props) {
   const today = todayStr();
 
@@ -102,7 +103,7 @@ export default function NewBooking({
       setErrors(blankErrors);
     } else {
       setName(''); setMobile(''); setEmail('');
-      setRoom('aura'); setDate(addDays(today, 1));
+      setRoom('aura'); setDate(presetDate || addDays(today, 1));
       setStart(null); setEnd(null); setPick('start');
       setItems({}); setTravel(''); setDtype('pct'); setDval(''); setGst(false);
       setOption(''); setStatus('active'); setErrors(blankErrors);
@@ -111,7 +112,7 @@ export default function NewBooking({
       setRate(String(first?.price ?? ''));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editing]);
+  }, [editing, presetDate]);
 
   /* Changing the room re-picks the service and its listed price. */
   const changeRoom = (r: Room) => {
@@ -441,7 +442,7 @@ export default function NewBooking({
 
             <div className="f">
               <span className="lab">Date <span className="req">*</span></span>
-              <DateButton value={date} min={editing ? null : today} onPick={(d) => {
+              <DateButton value={date} min={null} onPick={(d) => {
                 setDate(d); setStart(null); setEnd(null); setPick('start');
                 setErrors((p) => ({ ...p, date: '' }));
               }} />
