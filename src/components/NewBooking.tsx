@@ -11,6 +11,14 @@ import type { Booking, BookingDraft, Item, Room, Settings } from '@/lib/types';
 
 type ItemState = { on: boolean; qty: number | string; price: number | string };
 
+type PastClient = {
+  name: string;
+  mobile: string;
+  email: string;
+  count: number;
+  lastAt: number;
+};
+
 type Props = {
   settings: Settings;
   bookings: Booking[];
@@ -51,7 +59,84 @@ export default function NewBooking({
   const [saving, setSaving] = useState(false);
   const [done, setDone] = useState<{ booking: Booking; edited: boolean } | null>(null);
   const [copied, setCopied] = useState('Copy message');
+  const [clientQuery, setClientQuery] = useState('');
+  const [clientOpen, setClientOpen] = useState(false);
+  const [clientHi, setClientHi] = useState(0);
+  const [pickedMobile, setPickedMobile] = useState<string | null>(null);
+  const clientBoxRef = useRef<HTMLDivElement>(null);
   const doneRef = useRef<HTMLDivElement>(null);
+
+  /* Unique returning clients (keyed by mobile so same-name clients stay distinct). */
+  const pastClients = useMemo(() => {
+    const map = new Map<string, PastClient>();
+    const byRecent = [...bookings].sort((a, b) => b.at - a.at);
+    for (const b of byRecent) {
+      const mob = b.mobile.replace(/\D/g, '');
+      if (!mob) continue;
+      const cur = map.get(mob);
+      if (!cur) {
+        map.set(mob, {
+          name: b.name,
+          mobile: mob,
+          email: b.email || '',
+          count: 1,
+          lastAt: b.at,
+        });
+      } else {
+        cur.count += 1;
+        if (!cur.email && b.email) cur.email = b.email;
+      }
+    }
+    return [...map.values()].sort((a, b) => b.lastAt - a.lastAt);
+  }, [bookings]);
+
+  const filteredClients = useMemo(() => {
+    const needle = clientQuery.trim().toLowerCase();
+    const digits = clientQuery.replace(/\D/g, '');
+    const list = !needle
+      ? pastClients
+      : pastClients.filter(
+          (c) =>
+            c.name.toLowerCase().includes(needle) ||
+            (digits ? c.mobile.includes(digits) : c.mobile.includes(needle)) ||
+            c.email.toLowerCase().includes(needle),
+        );
+    return list.slice(0, 30);
+  }, [pastClients, clientQuery]);
+
+  useEffect(() => {
+    if (!clientOpen) return;
+    const away = (e: MouseEvent) => {
+      if (clientBoxRef.current && !clientBoxRef.current.contains(e.target as Node)) setClientOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setClientOpen(false);
+    };
+    document.addEventListener('mousedown', away);
+    document.addEventListener('keydown', esc);
+    return () => {
+      document.removeEventListener('mousedown', away);
+      document.removeEventListener('keydown', esc);
+    };
+  }, [clientOpen]);
+
+  const pickClient = (cl: PastClient) => {
+    setName(cl.name);
+    setMobile(cl.mobile);
+    setEmail(cl.email);
+    setPickedMobile(cl.mobile);
+    setClientQuery(`${cl.name} · ${cl.mobile}`);
+    setClientOpen(false);
+    setErrors((p) => ({ ...p, name: '', mobile: '' }));
+  };
+
+  const clearPickedClient = () => {
+    setPickedMobile(null);
+    setClientQuery('');
+    setName('');
+    setMobile('');
+    setEmail('');
+  };
 
   /* The service list for this room, plus the one saved on a booking being
      edited if it has since been removed from the price list. */
@@ -107,6 +192,7 @@ export default function NewBooking({
       setStart(null); setEnd(null); setPick('start');
       setItems({}); setTravel(''); setDtype('pct'); setDval(''); setGst(false);
       setOption(''); setStatus('active'); setErrors(blankErrors);
+      setClientQuery(''); setPickedMobile(null); setClientOpen(false);
       const first = svcList(S, 'aura')[0];
       setSvcId(first?.id ?? '');
       setRate(String(first?.price ?? ''));
@@ -279,6 +365,7 @@ export default function NewBooking({
         onSaved(booking, false);
         // Start a clean form for the next booking.
         setName(''); setMobile(''); setEmail('');
+        setClientQuery(''); setPickedMobile(null); setClientOpen(false);
         setItems({}); setTravel(''); setDval(''); setGst(false);
         setStart(null); setEnd(null); setPick('start');
       }
@@ -397,6 +484,92 @@ export default function NewBooking({
         <form onSubmit={submit} noValidate>
           <fieldset>
             <legend>Client</legend>
+            {!editing && pastClients.length > 0 && (
+              <div className="f" ref={clientBoxRef}>
+                <div className="clh">
+                  <label htmlFor="client-lookup">Returning client <span className="opt">(optional)</span></label>
+                  {pickedMobile && (
+                    <button type="button" className="linkb" style={{ minHeight: 0, padding: 0 }} onClick={clearPickedClient}>
+                      Clear selection
+                    </button>
+                  )}
+                </div>
+                <div className="clwrap">
+                  <svg className="clico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                    <circle cx="11" cy="11" r="6.5" /><path d="M16 16l4 4" />
+                  </svg>
+                  <input
+                    id="client-lookup"
+                    type="search"
+                    role="combobox"
+                    aria-expanded={clientOpen}
+                    aria-controls="client-lookup-list"
+                    aria-autocomplete="list"
+                    autoComplete="off"
+                    placeholder="Search past client by name or mobile…"
+                    value={clientQuery}
+                    onFocus={() => { setClientOpen(true); setClientHi(0); }}
+                    onChange={(e) => {
+                      setClientQuery(e.target.value);
+                      setPickedMobile(null);
+                      setClientOpen(true);
+                      setClientHi(0);
+                    }}
+                    onKeyDown={(e) => {
+                      if (!clientOpen && (e.key === 'ArrowDown' || e.key === 'Enter')) {
+                        setClientOpen(true);
+                        return;
+                      }
+                      if (!filteredClients.length) return;
+                      if (e.key === 'ArrowDown') {
+                        e.preventDefault();
+                        setClientHi((i) => Math.min(filteredClients.length - 1, i + 1));
+                      } else if (e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        setClientHi((i) => Math.max(0, i - 1));
+                      } else if (e.key === 'Enter' && clientOpen) {
+                        e.preventDefault();
+                        pickClient(filteredClients[clientHi] ?? filteredClients[0]);
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="cltgl"
+                    aria-label={clientOpen ? 'Close returning clients list' : 'Show returning clients list'}
+                    onClick={() => { setClientOpen((o) => !o); setClientHi(0); }}
+                  >
+                    ▾
+                  </button>
+                  {clientOpen && (
+                    <div id="client-lookup-list" className="clpop" role="listbox" aria-label="Returning clients">
+                      {filteredClients.length === 0 ? (
+                        <div className="clempty">No matching past clients. Enter their details below.</div>
+                      ) : (
+                        filteredClients.map((cl, idx) => (
+                          <button
+                            key={cl.mobile}
+                            type="button"
+                            role="option"
+                            aria-selected={pickedMobile === cl.mobile}
+                            className={`clopt${idx === clientHi ? ' hi' : ''}${pickedMobile === cl.mobile ? ' sel' : ''}`}
+                            onMouseEnter={() => setClientHi(idx)}
+                            onClick={() => pickClient(cl)}
+                          >
+                            <span className="cln">{cl.name}</span>
+                            <span className="clm">{cl.mobile}</span>
+                            <span className="clmeta">
+                              {cl.email ? `${cl.email} · ` : ''}
+                              {cl.count} {cl.count === 1 ? 'booking' : 'bookings'}
+                            </span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
             <div className="f">
               <label htmlFor="name">Client name <span className="req">*</span></label>
               <input id="name" autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} />
