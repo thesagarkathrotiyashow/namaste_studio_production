@@ -35,7 +35,8 @@ export async function PUT(req: Request, { params }: Ctx) {
     if (!parsed.ok) return bad(parsed.error);
     const d = parsed.draft;
 
-    if (!(await slotIsFree(d.room, d.date, d.start, d.end, id))) {
+    const slots = d.sessions ?? [{ room: d.room, date: d.date, start: d.start, end: d.end }];
+    if (!(await slotIsFree(slots, id))) {
       return bad('This time overlaps another booking in this studio.', 409);
     }
 

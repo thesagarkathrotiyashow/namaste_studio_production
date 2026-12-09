@@ -5,7 +5,7 @@
 
 import { fD, fH, fT, fTn, inr, r2, ROOMS } from './format';
 import { bookingLink } from './site';
-import { calc, collected, due, gbFor, hrsOf, itemLabel, pays } from './money';
+import { bookingSessions, calc, collected, due, gbFor, hrsOf, itemLabel, pays } from './money';
 import type { Booking, Settings } from './types';
 
 export const driveNote = (S: Settings, b: Booking) => [
@@ -14,17 +14,35 @@ export const driveNote = (S: Settings, b: Booking) => [
   'Make sure the link is open to anyone, or give us Editor access, so we can upload your data.',
 ];
 
+function slotLines(b: Booking): string[] {
+  const ss = bookingSessions(b);
+  if (ss.length <= 1) {
+    return [
+      `*Service:* ${b.svcName}`,
+      b.room === 'outdoor' ? '*Location:* Outdoor shoot' : `*Studio:* ${ROOMS[b.room].name}`,
+      `*Date:* ${fD(b.date)}`,
+      `*Time:* ${fT(b.start)} - ${fTn(b.end)} (${fH(b.end - b.start)})`,
+    ];
+  }
+  return [
+    `*Slots (${ss.length}):*`,
+    ...ss.map(
+      (s, i) =>
+        `${i + 1}. ${s.room === 'outdoor' ? 'Outdoor shoot' : ROOMS[s.room].name} - ${s.svcName} (${fD(s.date)}, ${fT(s.start)} - ${fTn(s.end)}, ${fH(s.end - s.start)})`,
+    ),
+  ];
+}
+
 /** First message: booking details and the payment link. */
 export function waMsg(S: Settings, b: Booking) {
   const c = calc(b);
+  const ss = bookingSessions(b);
+  const hasStudio = ss.some((s) => s.room !== 'outdoor');
   const L = [
     `Namaste ${b.name},`, '',
     `Thank you for choosing ${S.studio}. Here are your booking details:`, '',
     `*Booking ID:* ${b.id}`,
-    `*Service:* ${b.svcName}`,
-    b.room === 'outdoor' ? '*Location:* Outdoor shoot' : `*Studio:* ${ROOMS[b.room].name}`,
-    `*Date:* ${fD(b.date)}`,
-    `*Time:* ${fT(b.start)} - ${fTn(b.end)} (${fH(b.end - b.start)})`,
+    ...slotLines(b),
   ];
   const ad = b.items.filter((i) => i.kind === 'addon');
   const ed = b.items.filter((i) => i.kind === 'edit');
@@ -38,7 +56,7 @@ export function waMsg(S: Settings, b: Booking) {
     `- Or pay half now: ${inr(c.half)}`,
   );
   L.push('', 'View your booking and pay here:', bookingLink(b.link));
-  if (b.room !== 'outdoor') L.push('', `*Address:* ${S.address}`, `Map: ${S.map}`);
+  if (hasStudio) L.push('', `*Address:* ${S.address}`, `Map: ${S.map}`);
   L.push(
     '',
     "For us, this isn't just a booking. It's the start of a creative partnership, and we can't wait to create something great together.",
@@ -54,9 +72,7 @@ export function waBalMsg(S: Settings, b: Booking, bal: number) {
   return [
     `Namaste ${b.name},`, '',
     `Thank you for your payment of ${inr(collected(b))} for booking ${b.id}.`, '',
-    `*Service:* ${b.svcName}`,
-    b.room === 'outdoor' ? '*Location:* Outdoor shoot' : `*Studio:* ${ROOMS[b.room].name}`,
-    `*Slot:* ${fD(b.date)}, ${fT(b.start)} - ${fTn(b.end)}`, '',
+    ...slotLines(b), '',
     `*Remaining amount:* ${inr(bal)}`,
     'You can pay the remaining amount here:',
     bookingLink(b.link), '',
@@ -75,16 +91,14 @@ export function waConfirmMsg(S: Settings, b: Booking, pid: string) {
   const got = r2(ok.reduce((s, p) => s + p.amount, 0));
   const first = ok.length === 1 || !ps.some((p) => p.verified && p.id !== pid);
   const pend = Math.max(0, r2(due(b, c) - got));
+  const hasStudio = bookingSessions(b).some((s) => s.room !== 'outdoor');
   const L = [`Namaste ${b.name},`, ''];
   if (first) L.push(pend ? '*Your booking is confirmed!*' : '*Your booking is confirmed and fully paid!*');
   else L.push(`*We've received your payment of ${inr(now ? now.amount : got)}.*` + (pend ? '' : ' Your booking is now fully paid.'));
   L.push(
     '',
     `*Booking ID:* ${b.id}`,
-    `*Service:* ${b.svcName}`,
-    b.room === 'outdoor' ? '*Location:* Outdoor shoot' : `*Studio:* ${ROOMS[b.room].name}`,
-    `*Date:* ${fD(b.date)}`,
-    `*Time:* ${fT(b.start)} - ${fTn(b.end)} (${fH(b.end - b.start)})`,
+    ...slotLines(b),
     '',
   );
   const kind = !pend
@@ -93,7 +107,7 @@ export function waConfirmMsg(S: Settings, b: Booking, pid: string) {
   L.push(`*Payment received:* ${inr(got)} (${kind})`);
   L.push(pend ? `*Pending:* ${inr(pend)}. You can pay it at the studio or here: ${bookingLink(b.link)}` : 'Nothing pending. Thank you!');
   if (!b.dataShared) L.push('', ...driveNote(S, b).map((t) => `*${t}*`));
-  if (b.room !== 'outdoor') L.push('', `*Address:* ${S.address}`, `Map: ${S.map}`);
+  if (hasStudio) L.push('', `*Address:* ${S.address}`, `Map: ${S.map}`);
   L.push('', `Team ${S.studio}`, `Phone: ${S.phone}`);
   return L.join('\n');
 }

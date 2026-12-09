@@ -44,17 +44,22 @@ export default function AdminApp({ admin }: { admin: Admin }) {
       .catch((e) => setFatal(e instanceof Error ? e.message : 'Could not load the booking desk.'));
   }, []);
 
-  /** Puts a changed booking back into the list without a full reload. */
-  const onChanged = useCallback((b: Booking) => {
+  /** Puts changed booking(s) back into the list without a full reload. */
+  const onChanged = useCallback((changed: Booking | Booking[]) => {
+    const incoming = Array.isArray(changed) ? changed : [changed];
+    const byId = new Map(incoming.map((b) => [b.id, b]));
     setBookings((prev) => {
-      if (!prev) return [b];
-      const i = prev.findIndex((x) => x.id === b.id);
-      if (i === -1) return [b, ...prev];
-      const next = [...prev];
-      next[i] = b;
+      if (!prev) return incoming;
+      const seen = new Set<string>();
+      const next = prev.map((x) => {
+        const hit = byId.get(x.id);
+        if (hit) { seen.add(x.id); return hit; }
+        return x;
+      });
+      for (const b of incoming) if (!seen.has(b.id)) next.unshift(b);
       return next;
     });
-    setEditing((cur) => (cur && cur.id === b.id ? b : cur));
+    setEditing((cur) => (cur && byId.has(cur.id) ? byId.get(cur.id)! : cur));
   }, []);
 
   const onDeleted = useCallback((id: string) => {

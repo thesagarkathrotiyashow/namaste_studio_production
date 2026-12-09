@@ -6,7 +6,7 @@ import { addDays, dayNum, pad } from './format';
 import { randomBytes } from 'node:crypto';
 import type {
   Admin, AuditLog, BackupCounts, BackupPayload, BackupRecord, BackupSummary,
-  Booking, BookingDraft, DataDelivery, Payment, Promo, Role, Settings,
+  Booking, BookingDraft, BookingSession, DataDelivery, Payment, Promo, Role, Settings,
 } from './types';
 
 /** The random tail of a client's link. Lower-case and digits, no lookalikes,
@@ -47,12 +47,13 @@ type BookingRow = {
   disc_type: Booking['discType']; disc_val: number; gst: boolean;
   full_disc: Booking['fullDisc']; promo: Promo | null; status: Booking['status'];
   option: Booking['option']; rejected: boolean; data_delivery: DataDelivery | null;
+  sessions?: BookingSession[] | null;
 };
 
 type PaymentRow = {
   id: string; booking_id: string; amount: number; method: Payment['method']; by_who: Payment['by'];
   verified: boolean; at: string | number; verified_at: string | number | null;
-  shot_url: string | null; shot_id: string | null;
+  shot_url: string | null; shot_id: string | null; group_id?: string | null; note?: string | null;
 };
 
 const toPayment = (r: PaymentRow): Payment => ({
@@ -65,6 +66,8 @@ const toPayment = (r: PaymentRow): Payment => ({
   verifiedAt: r.verified_at == null ? null : Number(r.verified_at),
   shot: r.shot_url,
   shotId: r.shot_id,
+  groupId: r.group_id ?? null,
+  note: r.note ?? null,
 });
 
 const toBooking = (r: BookingRow, payments: Payment[]): Booking => ({
@@ -82,6 +85,7 @@ const toBooking = (r: BookingRow, payments: Payment[]): Booking => ({
   date: r.date,
   start: r.start_min,
   end: r.end_min,
+  sessions: Array.isArray(r.sessions) && r.sessions.length > 0 ? r.sessions : undefined,
   items: Array.isArray(r.items) ? r.items : [],
   travel: Number(r.travel),
   discType: r.disc_type,
@@ -100,7 +104,7 @@ const toBooking = (r: BookingRow, payments: Payment[]): Booking => ({
 export async function listBookings(): Promise<Booking[]> {
   const [brows, prows] = (await Promise.all([
     sql()`select id, link, "at", name, mobile, email, room, svc_id, svc_name, rate, unit, "date",
-                 start_min, end_min, items, travel, disc_type, disc_val, gst, full_disc, promo,
+                 start_min, end_min, sessions, items, travel, disc_type, disc_val, gst, full_disc, promo,
                  status, "option", rejected, data_delivery
           from bookings order by "date" desc, start_min desc`,
     sql()`select * from payments`,
@@ -117,7 +121,7 @@ export async function listBookings(): Promise<Booking[]> {
 
 export async function getBooking(id: string): Promise<Booking | null> {
   const brows = (await sql()`select id, link, "at", name, mobile, email, room, svc_id, svc_name, rate, unit, "date",
-                                    start_min, end_min, items, travel, disc_type, disc_val, gst, full_disc, promo,
+                                    start_min, end_min, sessions, items, travel, disc_type, disc_val, gst, full_disc, promo,
                                     status, "option", rejected, data_delivery
                              from bookings where id = ${id}`) as BookingRow[];
   if (!brows.length) return null;
@@ -128,7 +132,7 @@ export async function getBooking(id: string): Promise<Booking | null> {
 /** Looks a booking up by the secret link a client was sent. */
 export async function getBookingByLink(link: string): Promise<Booking | null> {
   const brows = (await sql()`select id, link, "at", name, mobile, email, room, svc_id, svc_name, rate, unit, "date",
-                                    start_min, end_min, items, travel, disc_type, disc_val, gst, full_disc, promo,
+                                    start_min, end_min, sessions, items, travel, disc_type, disc_val, gst, full_disc, promo,
                                     status, "option", rejected, data_delivery
                              from bookings where link = ${link}`) as BookingRow[];
   if (!brows.length) return null;
@@ -146,29 +150,57 @@ export async function nextBookingId(date: string): Promise<string> {
   return `${key}-${pad(n)}`;
 }
 
-/** Is the room free across [start,end) on this date? Re-checked on the server
-    so two staff members cannot double-book the same slot from two browsers. */
+/** Are all requested sessions free across all active bookings? Re-checked on
+    the server so two staff members cannot double-book the same slot. */
 export async function slotIsFree(
-  room: Booking['room'], date: string, start: number, end: number, exceptId?: string | null,
+  sessions: Pick<BookingSession, 'room' | 'date' | 'start' | 'end'>[],
+  exceptId?: string | null,
 ): Promise<boolean> {
-  if (room === 'outdoor') return true;
-  // A booking may run past midnight, so also look at the day before and after.
-  const from = addDays(date, -1);
-  const to = addDays(date, 1);
-  const rows = (await sql()`select id, room, "date", start_min, end_min, status
-                            from bookings
-                            where room = ${room} and status <> 'cancelled'
-                              and "date" between ${from} and ${to}`) as
-    { id: string; room: Booking['room']; date: string; start_min: number; end_min: number; status: Booking['status'] }[];
+  const studioSlots = sessions.filter((s) => s.room !== 'outdoor');
+  if (!studioSlots.length) return true;
 
-  const A = dayNum(date) * 1440 + start;
-  const Z = dayNum(date) * 1440 + end;
-  return !rows.some(
-    (r) =>
-      r.id !== exceptId &&
-      A < dayNum(r.date) * 1440 + r.end_min &&
-      Z > dayNum(r.date) * 1440 + r.start_min,
-  );
+  // Check self-overlap first.
+  for (let i = 0; i < studioSlots.length; i++) {
+    const a = studioSlots[i];
+    const a0 = dayNum(a.date) * 1440 + a.start;
+    const a1 = dayNum(a.date) * 1440 + a.end;
+    for (let j = i + 1; j < studioSlots.length; j++) {
+      const b = studioSlots[j];
+      if (b.room !== a.room) continue;
+      const b0 = dayNum(b.date) * 1440 + b.start;
+      const b1 = dayNum(b.date) * 1440 + b.end;
+      if (a0 < b1 && a1 > b0) return false;
+    }
+  }
+
+  const dates = studioSlots.map((s) => s.date).sort();
+  const from = addDays(dates[0], -1);
+  const to = addDays(dates[dates.length - 1], 1);
+
+  const rows = (await sql()`select id, room, "date", start_min, end_min, sessions
+                            from bookings
+                            where status <> 'cancelled'
+                              and (sessions is not null or "date" between ${from} and ${to})`) as
+    { id: string; room: Booking['room']; date: string; start_min: number; end_min: number; sessions: BookingSession[] | null }[];
+
+  for (const r of rows) {
+    if (r.id === exceptId) continue;
+    const existing =
+      Array.isArray(r.sessions) && r.sessions.length > 0
+        ? r.sessions
+        : [{ room: r.room, date: r.date, start: r.start_min, end: r.end_min }];
+    for (const reqSlot of studioSlots) {
+      const A = dayNum(reqSlot.date) * 1440 + reqSlot.start;
+      const Z = dayNum(reqSlot.date) * 1440 + reqSlot.end;
+      for (const ex of existing) {
+        if (ex.room !== reqSlot.room) continue;
+        if (A < dayNum(ex.date) * 1440 + ex.end && Z > dayNum(ex.date) * 1440 + ex.start) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
 }
 
 export async function createBooking(
@@ -176,12 +208,13 @@ export async function createBooking(
 ): Promise<Booking> {
   const now = Date.now();
   const link = `${id}-${linkToken()}`;
+  const sessionsJson = draft.sessions && draft.sessions.length > 0 ? JSON.stringify(draft.sessions) : null;
   await sql()`insert into bookings (id, link, "at", name, mobile, email, room, svc_id, svc_name, rate, unit,
-                "date", start_min, end_min, items, travel, disc_type, disc_val, gst, full_disc, promo,
+                "date", start_min, end_min, sessions, items, travel, disc_type, disc_val, gst, full_disc, promo,
                 status, "option", rejected, data_delivery, created_by, updated_at)
               values (${id}, ${link}, ${now}, ${draft.name}, ${draft.mobile}, ${draft.email ?? ''}, ${draft.room},
                 ${draft.svcId}, ${draft.svcName}, ${draft.rate}, ${draft.unit}, ${draft.date},
-                ${draft.start}, ${draft.end}, ${JSON.stringify(draft.items)}::jsonb, ${draft.travel},
+                ${draft.start}, ${draft.end}, ${sessionsJson}::jsonb, ${JSON.stringify(draft.items)}::jsonb, ${draft.travel},
                 ${draft.discType}, ${draft.discVal}, ${draft.gst},
                 ${draft.fullDisc ? JSON.stringify(draft.fullDisc) : null}::jsonb,
                 ${draft.promo ? JSON.stringify(draft.promo) : null}::jsonb,
@@ -192,11 +225,13 @@ export async function createBooking(
 export async function updateBooking(
   id: string, draft: BookingDraft, option: Booking['option'], status: Booking['status'], adminId: string,
 ): Promise<Booking | null> {
+  const sessionsJson = draft.sessions && draft.sessions.length > 0 ? JSON.stringify(draft.sessions) : null;
   await sql()`update bookings set
                 name = ${draft.name}, mobile = ${draft.mobile}, email = ${draft.email ?? ''},
                 room = ${draft.room}, svc_id = ${draft.svcId}, svc_name = ${draft.svcName},
                 rate = ${draft.rate}, unit = ${draft.unit}, "date" = ${draft.date},
                 start_min = ${draft.start}, end_min = ${draft.end},
+                sessions = ${sessionsJson}::jsonb,
                 items = ${JSON.stringify(draft.items)}::jsonb, travel = ${draft.travel},
                 disc_type = ${draft.discType}, disc_val = ${draft.discVal}, gst = ${draft.gst},
                 full_disc = ${draft.fullDisc ? JSON.stringify(draft.fullDisc) : null}::jsonb,
@@ -236,9 +271,10 @@ export async function deleteBooking(id: string): Promise<void> {
 /* ---------- payments ---------- */
 
 export async function addPayment(bookingId: string, p: Payment, adminId: string | null): Promise<void> {
-  await sql()`insert into payments (id, booking_id, amount, method, by_who, verified, "at", verified_at, verified_by, shot_url, shot_id)
+  await sql()`insert into payments (id, booking_id, amount, method, by_who, verified, "at", verified_at, verified_by, shot_url, shot_id, group_id, note)
               values (${p.id}, ${bookingId}, ${p.amount}, ${p.method}, ${p.by}, ${p.verified}, ${p.at},
-                      ${p.verified ? p.at : null}, ${p.verified ? adminId : null}, ${p.shot ?? null}, ${p.shotId ?? null})`;
+                      ${p.verified ? p.at : null}, ${p.verified ? adminId : null}, ${p.shot ?? null}, ${p.shotId ?? null},
+                      ${p.groupId ?? null}, ${p.note ?? null})`;
 }
 
 export async function getPayment(bookingId: string, paymentId: string): Promise<Payment | null> {
@@ -246,7 +282,24 @@ export async function getPayment(bookingId: string, paymentId: string): Promise<
   return rows.length ? toPayment(rows[0]) : null;
 }
 
-export async function verifyPayment(bookingId: string, paymentId: string, adminId: string): Promise<void> {
+export async function verifyPayment(
+  bookingId: string,
+  paymentId: string,
+  adminId: string,
+  patch?: { amount?: number; method?: Payment['method']; note?: string | null; groupId?: string | null },
+): Promise<void> {
+  if (patch && (patch.amount !== undefined || patch.method !== undefined || patch.note !== undefined || patch.groupId !== undefined)) {
+    await sql()`update payments set
+                  verified = true,
+                  verified_at = ${Date.now()},
+                  verified_by = ${adminId},
+                  amount = coalesce(${patch.amount ?? null}, amount),
+                  method = coalesce(${patch.method ?? null}, method),
+                  note = coalesce(${patch.note ?? null}, note),
+                  group_id = coalesce(${patch.groupId ?? null}, group_id)
+                where id = ${paymentId} and booking_id = ${bookingId}`;
+    return;
+  }
   await sql()`update payments set verified = true, verified_at = ${Date.now()}, verified_by = ${adminId}
               where id = ${paymentId} and booking_id = ${bookingId}`;
 }

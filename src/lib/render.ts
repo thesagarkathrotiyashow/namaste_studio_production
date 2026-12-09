@@ -7,8 +7,8 @@ import {
   addDays, esc, fD, fDs, fH, fT, fTn, inr, pad, r2, ROOMS, rc,
 } from './format';
 import {
-  ACCT, balance, byAcct, calc, collected, confirmed, due, hrsOf, isFree, itemLabel,
-  money0, occupied, onDay, pays, sortedBookings, stKey, stText, uPays, type Calc,
+  ACCT, balance, bookingSessions, byAcct, calc, collected, confirmed, due, hrsOf, isFree, itemLabel,
+  money0, occupied, onDay, pays, sessionOnDay, sortedBookings, stKey, stText, uPays, type Calc, type SlotWindow,
 } from './money';
 import { waBalLink, waLink } from './wa';
 import type { Booking, Priceable, Room, Settings } from './types';
@@ -20,9 +20,20 @@ export const shotOk = (s: string | null | undefined) =>
 /* ---------- order lines ---------- */
 
 export function renderLines(b: Priceable, c: Calc): string {
-  let h = `<dt>${esc(b.svcName || 'Service')}<small>${
-    b.unit === 'fixed' ? 'Fixed price' : `${inr(b.rate)} per hour × ${fH(c.mins)}`
-  }</small></dt><dd>${inr(c.svc)}</dd>`;
+  let h = '';
+  if (b.sessions && b.sessions.length > 1) {
+    for (const s of b.sessions) {
+      const mins = Math.max(0, s.end - s.start);
+      const amt = r2(s.unit === 'fixed' ? s.rate : (s.rate * mins) / 60);
+      h += `<dt>${esc(s.svcName || 'Service')} · ${esc(ROOMS[s.room].name)}<small>${esc(fDs(s.date))}, ${fT(s.start)} – ${fTn(s.end)} · ${
+        s.unit === 'fixed' ? 'Fixed price' : `${inr(s.rate)}/hr × ${fH(mins)}`
+      }</small></dt><dd>${inr(amt)}</dd>`;
+    }
+  } else {
+    h = `<dt>${esc(b.svcName || 'Service')}<small>${
+      b.unit === 'fixed' ? 'Fixed price' : `${inr(b.rate)} per hour × ${fH(c.mins)}`
+    }</small></dt><dd>${inr(c.svc)}</dd>`;
+  }
 
   for (const i of b.items) {
     h += `<dt>${esc(i.name)}<small>${
@@ -47,13 +58,15 @@ export function renderLines(b: Priceable, c: Calc): string {
 
 export function renderDayStrip(
   list: Booking[], R: Room, d: string, s: number | null, e: number | null,
-  click: boolean, ex?: string | null,
+  click: boolean, ex?: string | null, extraSessions?: SlotWindow[],
 ): string {
   const row = (h0: number, lab: string) => {
     let cells = '';
     for (let i = 0; i < 24; i++) {
       const t = h0 + i * 30;
-      const booked = click ? !isFree(list, R, d, t, t + 30, ex) : occupied(list, R, d, t, t + 30, ex);
+      const booked = click
+        ? !isFree(list, R, d, t, t + 30, ex, extraSessions)
+        : occupied(list, R, d, t, t + 30, ex, extraSessions);
       const on = s != null && e != null && t >= s && t < e;
       cells += click
         ? `<button type="button" data-t="${t}" class="${booked ? 'bk' : on ? 'sel' : ''}" aria-label="${fT(t)}${
@@ -72,7 +85,7 @@ export function renderDayStrip(
 /* ---------- all three rooms on one day, on the booking form ---------- */
 
 export function renderAllView(
-  list: Booking[], room: Room, d: string, start: number | null, end: number | null, ex?: string | null,
+  list: Booking[], room: Room, d: string, start: number | null, end: number | null, ex?: string | null, extraSessions?: SlotWindow[],
 ): string {
   if (!d) {
     return '<h4>All studios on this day</h4><p class="hint">Choose a date to see Aura, Void and outdoor bookings together.</p>';
@@ -82,7 +95,7 @@ export function renderAllView(
       let cells = '';
       for (let i = 0; i < 48; i++) {
         const t = i * 30;
-        const booked = occupied(list, R, d, t, t + 30, ex);
+        const booked = occupied(list, R, d, t, t + 30, ex, extraSessions);
         const cur = R === room && start != null && end != null && t >= start && t < end;
         cells += `<i class="${cur ? 'cur' : booked ? rc(R) : ''}" title="${ROOMS[R].s} ${fT(t)}${
           cur ? ', this booking' : booked ? ', booked' : ''
@@ -94,14 +107,21 @@ export function renderAllView(
   const ticks = ['12a', '3', '6', '9', '12p', '3', '6', '9']
     .map((s, i) => `<span class="${i % 2 ? 'odd' : ''}" style="grid-column:${i * 6 + 1}">${s}</span>`)
     .join('');
-  const others = sortedBookings(list.filter((b) => b.status !== 'cancelled' && b.id !== ex && onDay(b, d)));
+  const others = list
+    .filter((b) => b.status !== 'cancelled' && b.id !== ex && onDay(b, d))
+    .flatMap((b) =>
+      bookingSessions(b)
+        .filter((s) => sessionOnDay(s, d))
+        .map((s) => ({ b, s })),
+    )
+    .sort((a, b) => a.s.start - b.s.start);
   return `<h4>All studios on this day</h4><p class="hint">Aura, Void and outdoor shoots together, to plan shared equipment. This view doesn't block any slot.</p>${rows}<div class="ar"><span></span><div class="at">${ticks}</div></div>
   <div class="alist">${
     others.length
       ? others
           .map(
-            (b) =>
-              `<div><span class="rm ${rc(b.room)}">${ROOMS[b.room].name}</span><b style="font-weight:600">${fT(b.start)} – ${fTn(b.end)}</b><span>${esc(b.name)}</span><span class="hint">${esc(b.svcName)}</span></div>`,
+            ({ b, s }) =>
+              `<div><span class="rm ${rc(s.room)}">${ROOMS[s.room].name}</span><b style="font-weight:600">${fT(s.start)} – ${fTn(s.end)}</b><span>${esc(b.name)}</span><span class="hint">${esc(s.svcName)}</span></div>`,
           )
           .join('')
       : '<p class="hint">No other bookings in any studio on this day.</p>'
@@ -152,13 +172,13 @@ export const COLS: Col[] = [
   ['id', 'Booking ID', (b) => b.id],
   ['name', 'Client name', (b) => b.name],
   ['mobile', 'Mobile', (b) => b.mobile],
-  ['studio', 'Studio', (b) => ROOMS[b.room].name],
-  ['service', 'Service', (b) => b.svcName, 'w'],
-  ['date', 'Booking date', (b) => fD(b.date)],
+  ['studio', 'Studio', (b) => bookingSessions(b).map((s) => ROOMS[s.room].s).join(' + ')],
+  ['service', 'Service', (b) => bookingSessions(b).map((s) => s.svcName).join(', '), 'w'],
+  ['date', 'Booking date', (b) => [...new Set(bookingSessions(b).map((s) => fD(s.date)))].join(', ')],
   ['start', 'Start time', (b) => fT(b.start)],
-  ['end', 'End time', (b) => fTn(b.end)],
+  ['end', 'End time', (b) => bookingSessions(b).length > 1 ? bookingSessions(b).map((s) => `${ROOMS[s.room].s} ${fT(s.start)}–${fTn(s.end)}`).join(', ') : fTn(b.end)],
   ['hours', 'Hours', (b) => hrsOf(b), 'num'],
-  ['rate', 'Rate', (b) => (b.unit === 'fixed' ? inr(b.rate) + ' fixed' : inr(b.rate) + '/hr'), 'num'],
+  ['rate', 'Rate', (b) => bookingSessions(b).length > 1 ? 'Combined' : (b.unit === 'fixed' ? inr(b.rate) + ' fixed' : inr(b.rate) + '/hr'), 'num'],
   ['svcamt', 'Service amount', (_b, c) => inr(c.svc), 'num'],
   ['addons', 'Add-ons', (b) => b.items.filter((i) => i.kind === 'addon').map(itemLabel).join(', '), 'w'],
   ['addamt', 'Add-ons amount', (_b, c) => amt0(c.add), 'num'],
@@ -235,7 +255,7 @@ export function renderTable(S: Settings, L: Booking[], vis: Set<string>): string
           const v = col[2](b, c);
           let h = esc(v);
           if (k === 'id') h = `<button type="button" class="idb" data-detail="${esc(b.id)}">${esc(b.id)}</button>`;
-          if (k === 'studio') h = `<span class="rm ${rc(b.room)}">${esc(v)}</span>`;
+          if (k === 'studio') h = bookingSessions(b).map((s) => `<span class="rm ${rc(s.room)}">${esc(ROOMS[s.room].s)}</span>`).join(' ');
           if (k === 'status') h = stPill(b);
           if (k === 'shot') {
             h =
@@ -279,12 +299,19 @@ export function renderCal(L: Booking[], month: string, today: string): string {
   for (let i = 0; i < lead; i++) h += '<div class="cd empty"></div>';
   for (let d = 1; d <= days; d++) {
     const ds = y + '-' + pad(m) + '-' + pad(d);
-    const bs = sortedBookings(L.filter((b) => b.date === ds && b.status !== 'cancelled'));
-    h += `<button type="button" class="cd${ds === today ? ' now' : ''}" data-day="${ds}" aria-label="${esc(fD(ds))}, ${bs.length} booking${bs.length === 1 ? '' : 's'}"><span class="dn">${d}</span>${bs
+    const items = L
+      .filter((b) => b.status !== 'cancelled')
+      .flatMap((b) =>
+        bookingSessions(b)
+          .filter((s) => s.date === ds)
+          .map((s) => ({ b, s })),
+      )
+      .sort((a, b) => a.s.start - b.s.start);
+    h += `<button type="button" class="cd${ds === today ? ' now' : ''}" data-day="${ds}" aria-label="${esc(fD(ds))}, ${items.length} booking${items.length === 1 ? '' : 's'}"><span class="dn">${d}</span>${items
       .slice(0, 3)
-      .map((b) => `<span class="ev ${rc(b.room)}">${fT(b.start).replace(':00 ', ' ')} ${esc(b.name.split(' ')[0])}</span>`)
-      .join('')}${bs.length > 3 ? `<span class="more">+${bs.length - 3} more</span>` : ''}<span class="dots">${bs
-      .map((b) => `<i class="${rc(b.room)}"></i>`)
+      .map(({ b, s }) => `<span class="ev ${rc(s.room)}">${fT(s.start).replace(':00 ', ' ')} ${esc(b.name.split(' ')[0])}</span>`)
+      .join('')}${items.length > 3 ? `<span class="more">+${items.length - 3} more</span>` : ''}<span class="dots">${items
+      .map(({ s }) => `<i class="${rc(s.room)}"></i>`)
       .join('')}</span></button>`;
   }
   return (
@@ -299,13 +326,21 @@ export function renderDay(S: Settings, all: Booking[], L: Booking[], day: string
   let h = `<div class="calbar"><h3>${esc(fD(day))}</h3><button class="mini" type="button" data-dd="-1">‹ Previous day</button><button class="mini" type="button" data-dd="1">Next day ›</button><button class="mini" type="button" data-dd="0">Today</button></div><div class="cols">`;
 
   for (const R of ['aura', 'void', 'outdoor'] as Room[]) {
-    const bs = sortedBookings(L.filter((b) => b.room === R && b.status !== 'cancelled' && onDay(b, day)));
+    const slots = L
+      .filter((b) => b.status !== 'cancelled')
+      .flatMap((b) => {
+        const allSess = bookingSessions(b);
+        return allSess
+          .map((s, idx) => ({ b, s, idx, total: allSess.length }))
+          .filter((x) => x.s.room === R && sessionOnDay(x.s, day));
+      })
+      .sort((a, b) => a.s.start - b.s.start);
     h += `<div class="col"><h4><span class="rm ${rc(R)}">${ROOMS[R].name}</span><span class="hint">${
-      bs.length ? bs.length + ' booking' + (bs.length > 1 ? 's' : '') : R === 'outdoor' ? 'No shoots' : 'Free all day'
-    }</span></h4>${renderDayStrip(all, R, day, null, null, false)}${bs
+      slots.length ? slots.length + ' booking' + (slots.length > 1 ? 's' : '') : R === 'outdoor' ? 'No shoots' : 'Free all day'
+    }</span></h4>${renderDayStrip(all, R, day, null, null, false)}${slots
       .map(
-        (b) =>
-          `<div class="bkc"><div class="bt">${fT(b.start)} – ${fTn(b.end)}</div><button type="button" class="idb" data-detail="${esc(b.id)}">${esc(b.id)}</button><div><b style="font-weight:500">${esc(b.name)}</b> <span class="hint">${esc(b.mobile)}</span></div><div class="hint">${esc(b.svcName)}</div>${stPill(b)}<div>${uPays(b)
+        ({ b, s, idx, total }) =>
+          `<div class="bkc"><div class="bt">${fT(s.start)} – ${fTn(s.end)}${total > 1 ? ` <span class="tag">Slot ${idx + 1}/${total}</span>` : ''}</div><button type="button" class="idb" data-detail="${esc(b.id)}">${esc(b.id)}</button><div><b style="font-weight:500">${esc(b.name)}</b> <span class="hint">${esc(b.mobile)}</span></div><div class="hint">${esc(s.svcName)}</div>${stPill(b)}<div>${uPays(b)
             .map((p) => vBtn(b, p.id))
             .join('')}${acts(S, b, false)}</div></div>`,
       )

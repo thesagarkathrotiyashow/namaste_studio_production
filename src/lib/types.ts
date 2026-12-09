@@ -28,6 +28,20 @@ export type Payment = {
   /** Cloudinary URL of the screenshot, or null once it is deleted / never sent. */
   shot?: string | null;
   shotId?: string | null;
+  groupId?: string | null;
+  note?: string | null;
+};
+
+export type BookingSession = {
+  id: string;
+  room: Room;
+  svcId: string;
+  svcName: string;
+  rate: number;
+  unit: 'hour' | 'fixed';
+  date: string;
+  start: number;
+  end: number;
 };
 
 export type Promo = { code: string; type: DiscType; value: number };
@@ -50,6 +64,8 @@ export type Booking = {
   date: string;
   start: number;
   end: number;
+  /** Optional multi-slot sessions. When omitted or empty, top-level room/svc/date/start/end is the single session. */
+  sessions?: BookingSession[];
   items: Item[];
   travel: number;
   discType: DiscType;
@@ -76,6 +92,7 @@ export type Priceable = {
   unit: Unit;
   start: number | null;
   end: number;
+  sessions?: BookingSession[];
   items: Item[];
   travel: number;
   discType: DiscType;

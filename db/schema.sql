@@ -61,6 +61,7 @@ create table if not exists bookings (
   created_by    text,
   updated_at    bigint
 );
+alter table bookings add column if not exists sessions jsonb;
 create index if not exists bookings_link_idx on bookings (link);
 create index if not exists bookings_date_idx on bookings (date);
 create index if not exists bookings_room_date_idx on bookings (room, date);
@@ -81,6 +82,8 @@ create table if not exists payments (
   shot_url    text,
   shot_id     text
 );
+alter table payments add column if not exists group_id text;
+alter table payments add column if not exists note text;
 create index if not exists payments_booking_idx on payments (booking_id);
 create index if not exists payments_unverified_idx on payments (verified) where verified = false;
 

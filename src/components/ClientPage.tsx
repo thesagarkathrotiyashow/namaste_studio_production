@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Qr from './Qr';
 import { fD, fH, fT, fTn, inr, r2, ROOMS, rc } from '@/lib/format';
-import { upiAppLinks } from '@/lib/money';
+import { bookingSessions, upiAppLinks } from '@/lib/money';
 import { renderLines } from '@/lib/render';
 import * as api from '@/lib/client';
 import type { PublicView } from '@/lib/public-view';
@@ -96,7 +96,9 @@ export default function ClientPage({
 
   const { booking: b, amounts: c, studio, pay, state } = view;
   const R = ROOMS[b.room];
-  const later = b.room === 'outdoor' ? 'on the shoot day' : 'at the studio';
+  const sessions = bookingSessions(b);
+  const allOutdoor = sessions.every((s) => s.room === 'outdoor');
+  const later = allOutdoor ? 'on the shoot day' : 'at the studio';
   const phoneHref = studio.phone.replace(/[^\d+]/g, '');
   const waHref = phoneHref.replace(/^\+/, '');
 
@@ -116,18 +118,36 @@ export default function ClientPage({
   const details = (
     <dl className="dl det">
       <dt>Booking ID</dt><dd>{b.id}</dd>
-      <dt>Studio</dt><dd><span className={`rm ${rc(b.room)}`}>{R.name}</span></dd>
-      <dt>Service</dt><dd>{b.svcName}</dd>
-      <dt>Date</dt><dd>{fD(b.date)}</dd>
-      <dt>Time</dt><dd>{fT(b.start)} – {fTn(b.end)}</dd>
-      <dt>Duration</dt><dd>{fH(b.end - b.start)}</dd>
+      {sessions.length > 1 ? (
+        <>
+          <dt>Slots ({sessions.length})</dt>
+          <dd>
+            {sessions.map((s, idx) => (
+              <div key={s.id || idx} style={idx > 0 ? { marginTop: 6 } : undefined}>
+                <span className={`rm ${rc(s.room)}`}>{ROOMS[s.room].name}</span>{' '}
+                <span>{s.svcName}</span>
+                <div className="hint">{fD(s.date)} · {fT(s.start)} – {fTn(s.end)} ({fH(s.end - s.start)})</div>
+              </div>
+            ))}
+          </dd>
+          <dt>Total duration</dt><dd>{fH(c.mins)}</dd>
+        </>
+      ) : (
+        <>
+          <dt>Studio</dt><dd><span className={`rm ${rc(b.room)}`}>{R.name}</span></dd>
+          <dt>Service</dt><dd>{b.svcName}</dd>
+          <dt>Date</dt><dd>{fD(b.date)}</dd>
+          <dt>Time</dt><dd>{fT(b.start)} – {fTn(b.end)}</dd>
+          <dt>Duration</dt><dd>{fH(b.end - b.start)}</dd>
+        </>
+      )}
       <dt>Name</dt><dd>{b.name}</dd>
       <dt>Mobile</dt><dd>{b.mobile}</dd>
       {b.email && <><dt>Email</dt><dd>{b.email}</dd></>}
     </dl>
   );
 
-  const location = b.room === 'outdoor' ? (
+  const location = allOutdoor ? (
     <div className="card">
       <h3>Location</h3>
       <p style={{ margin: 0 }}>Outdoor shoot at the location you shared with our team.</p>

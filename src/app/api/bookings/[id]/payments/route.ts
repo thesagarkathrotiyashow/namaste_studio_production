@@ -2,14 +2,14 @@ import { bad, body, fail, ok } from '@/lib/api';
 import { requireAdmin } from '@/lib/auth';
 import { addPayment, getBooking, logAudit, setBookingOption, setRejected } from '@/lib/repo';
 import { ACCT, balance, calc, confirmed } from '@/lib/money';
-import { r2 } from '@/lib/format';
-import { uid } from '@/lib/format';
-import type { Acct, Payment } from '@/lib/types';
+import { r2, uid } from '@/lib/format';
+import type { Acct, Booking, Payment } from '@/lib/types';
 
 type Ctx = { params: Promise<{ id: string }> };
+type SplitInput = { bookingId?: unknown; amount?: unknown };
 
 /** Cash at the studio, or a transfer the studio has already checked.
-    These count as received straight away. */
+    Supports recording across multiple bookings of a client in one step. */
 export async function POST(req: Request, { params }: Ctx) {
   try {
     const admin = await requireAdmin();
@@ -18,7 +18,15 @@ export async function POST(req: Request, { params }: Ctx) {
     if (!booking) return bad('That booking no longer exists.', 404);
     if (booking.status === 'cancelled') return bad('This booking is cancelled.');
 
-    const input = await body<{ amount?: unknown; method?: unknown; date?: unknown; option?: unknown }>(req);
+    const input = await body<{
+      amount?: unknown;
+      method?: unknown;
+      date?: unknown;
+      option?: unknown;
+      note?: unknown;
+      allowOver?: unknown;
+      splits?: SplitInput[];
+    }>(req);
 
     const amount = r2(typeof input.amount === 'number' ? input.amount : parseFloat(String(input.amount)));
     if (!(amount > 0)) return bad('Enter the amount received.');
@@ -31,18 +39,39 @@ export async function POST(req: Request, { params }: Ctx) {
     const date = String(input.date ?? '');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return bad('Pick the date the money was received.');
     const [y, m, d] = date.split('-').map(Number);
+    const payAt = new Date(y, m - 1, d, 12).getTime();
 
-    // The client's choice of full or half is set the first time money arrives.
+    const rawSplits = Array.isArray(input.splits) ? input.splits : [];
+    const splits: { bookingId: string; amount: number; target: Booking }[] = [];
+    for (const s of rawSplits) {
+      const targetId = String(s.bookingId ?? '').trim();
+      const splitAmt = r2(typeof s.amount === 'number' ? s.amount : parseFloat(String(s.amount)));
+      if (!targetId || targetId === id || !(splitAmt > 0)) continue;
+      const target = await getBooking(targetId);
+      if (!target) return bad(`Booking ${targetId} no longer exists.`, 404);
+      if (target.status === 'cancelled') return bad(`Booking ${targetId} is cancelled.`);
+      splits.push({ bookingId: targetId, amount: splitAmt, target });
+    }
+
+    const over = confirmed(booking) ? balance(booking, calc(booking)) : null;
+    if (!splits.length && !input.allowOver && over !== null && over > 0 && amount > over + 1) {
+      return bad(`That is more than the balance of ₹${over}. Tick "Allow overpayment" or split across another booking.`);
+    }
+
     if (!booking.option) {
       const option = input.option === 'full' ? 'full' : 'half';
       await setBookingOption(id, option);
       booking.option = option;
     }
 
-    const over = confirmed(booking) ? balance(booking, calc(booking)) : null;
-    if (over !== null && over > 0 && amount > over + 1) {
-      return bad(`That is more than the ${ACCT[method].toLowerCase()} balance of ₹${over}.`);
-    }
+    const totalCombined = r2(amount + splits.reduce((sum, s) => sum + s.amount, 0));
+    const groupId = splits.length ? uid('grp') : null;
+    const rawNote = typeof input.note === 'string' ? input.note.trim().slice(0, 200) : '';
+    const mainNote =
+      rawNote ||
+      (splits.length
+        ? `Combined ₹${totalCombined} payment across ${[id, ...splits.map((s) => s.bookingId)].join(', ')}`
+        : null);
 
     const payment: Payment = {
       id: uid('p'),
@@ -50,13 +79,16 @@ export async function POST(req: Request, { params }: Ctx) {
       method,
       by: 'admin',
       verified: true,
-      at: new Date(y, m - 1, d, 12).getTime(),
+      at: payAt,
       shot: null,
       shotId: null,
+      groupId,
+      note: mainNote,
     };
     await addPayment(id, payment, admin.id);
     await setRejected(id, false);
-    const updated = await getBooking(id);
+    const updatedMain = (await getBooking(id))!;
+
     await logAudit({
       actorId: admin.id,
       actorName: admin.name,
@@ -64,11 +96,46 @@ export async function POST(req: Request, { params }: Ctx) {
       action: 'payment.recorded',
       entityType: 'booking',
       entityId: id,
-      summary: `Recorded ₹${amount} (${ACCT[method]}) on ${id}`,
+      summary: `Recorded ₹${amount} (${ACCT[method]}) on ${id}${mainNote ? ` — ${mainNote}` : ''}`,
       afterData: payment,
     });
 
-    return ok({ booking: updated, paymentId: payment.id }, 201);
+    const updatedBookings: Booking[] = [updatedMain];
+
+    for (const sp of splits) {
+      if (!sp.target.option) {
+        await setBookingOption(sp.bookingId, 'half');
+      }
+      const spPayment: Payment = {
+        id: uid('p'),
+        amount: sp.amount,
+        method,
+        by: 'admin',
+        verified: true,
+        at: payAt,
+        shot: null,
+        shotId: null,
+        groupId,
+        note: rawNote || `Part of ₹${totalCombined} combined payment (with ${id})`,
+      };
+      await addPayment(sp.bookingId, spPayment, admin.id);
+      await setRejected(sp.bookingId, false);
+      const freshTarget = (await getBooking(sp.bookingId))!;
+      updatedBookings.push(freshTarget);
+
+      await logAudit({
+        actorId: admin.id,
+        actorName: admin.name,
+        actorRole: admin.role,
+        action: 'payment.recorded',
+        entityType: 'booking',
+        entityId: sp.bookingId,
+        summary: `Recorded split ₹${sp.amount} (${ACCT[method]}) on ${sp.bookingId} from ${id}`,
+        afterData: spPayment,
+      });
+    }
+
+    return ok({ booking: updatedMain, updatedBookings, paymentId: payment.id }, 201);
   } catch (e) {
     return fail(e);
   }

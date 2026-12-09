@@ -16,7 +16,7 @@ type Props = {
   bookings: Booking[];
   settings: Settings;
   canDelete: boolean;
-  onChanged: (b: Booking) => void;
+  onChanged: (b: Booking | Booking[]) => void;
   onDeleted: (id: string) => void;
   onEdit: (id: string) => void;
   onNewOnDay: (day: string) => void;
@@ -302,6 +302,7 @@ export default function Bookings({
       {open && (
         <Drawer
           booking={open}
+          allBookings={bookings}
           settings={S}
           canDelete={canDelete}
           initial={drawerInit}

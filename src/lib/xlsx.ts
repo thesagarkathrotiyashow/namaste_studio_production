@@ -4,7 +4,7 @@
 import { deflateRawSync } from 'node:zlib';
 import { fD, fDs, fT, fTn, pdt, ROOMS } from './format';
 import {
-  ACCT, balance, byAcct, calc, collected, due, hrsOf, itemLabel, stText,
+  ACCT, balance, bookingSessions, byAcct, calc, collected, due, hrsOf, itemLabel, stText,
 } from './money';
 import type { AuditLog, BackupPayload } from './types';
 
@@ -265,7 +265,7 @@ export function buildBackupXlsx(payload: BackupPayload, logs: AuditLog[] = []): 
     [
       'Payment ID', 'Booking ID', 'Client Name', 'Booking Date',
       'Amount', 'Method', 'Recorded By', 'Verified',
-      'Submitted At', 'Verified At', 'Screenshot URL',
+      'Submitted At', 'Verified At', 'Group ID', 'Note', 'Screenshot URL',
     ],
   ];
 
@@ -275,6 +275,7 @@ export function buildBackupXlsx(payload: BackupPayload, logs: AuditLog[] = []): 
 
   for (const b of sorted) {
     const c = calc(b);
+    const ss = bookingSessions(b);
     const addons = b.items.filter((i) => i.kind === 'addon').map(itemLabel).join(', ');
     const edits = b.items.filter((i) => i.kind === 'edit').map(itemLabel).join(', ');
     const dataNote = b.data
@@ -286,11 +287,11 @@ export function buildBackupXlsx(payload: BackupPayload, logs: AuditLog[] = []): 
       b.name,
       b.mobile,
       b.email,
-      ROOMS[b.room].name,
-      b.svcName,
-      fD(b.date),
+      ss.map((s) => ROOMS[s.room].name).join(' + '),
+      ss.map((s) => s.svcName).join(', '),
+      [...new Set(ss.map((s) => fD(s.date)))].join(', '),
       fT(b.start),
-      fTn(b.end),
+      ss.length > 1 ? ss.map((s) => `${ROOMS[s.room].s} ${fT(s.start)}–${fTn(s.end)}`).join('; ') : fTn(b.end),
       hrsOf(b),
       b.rate,
       b.unit,
@@ -329,6 +330,8 @@ export function buildBackupXlsx(payload: BackupPayload, logs: AuditLog[] = []): 
         p.verified,
         pdt(p.at),
         pdt(p.verifiedAt),
+        p.groupId ?? '',
+        p.note ?? '',
         p.shot ?? '',
       ]);
     }

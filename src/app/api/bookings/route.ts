@@ -27,7 +27,8 @@ export async function POST(req: Request) {
     if (!parsed.ok) return bad(parsed.error);
     const d = parsed.draft;
 
-    if (!(await slotIsFree(d.room, d.date, d.start, d.end))) {
+    const slots = d.sessions ?? [{ room: d.room, date: d.date, start: d.start, end: d.end }];
+    if (!(await slotIsFree(slots))) {
       return bad('This time overlaps another booking in this studio.', 409);
     }
 

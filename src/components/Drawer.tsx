@@ -1,10 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import DateButton from './DateButton';
-import { fD, fDs, fH, fT, fTn, inr, pdt, ROOMS, rc, todayStr } from '@/lib/format';
+import { fD, fDs, fH, fT, fTn, inr, pdt, r2, ROOMS, rc, todayStr } from '@/lib/format';
 import {
-  ACCT, balance, byAcct, calc, collected, confirmed, pays, stKey, uPays,
+  ACCT, balance, bookingSessions, byAcct, calc, collected, confirmed, due, pays, stKey,
 } from '@/lib/money';
 import { PEN_ICON, renderLines, shotOk, stPill } from '@/lib/render';
 import { waBalLink, waBalMsg, waConfirmLink, waConfirmMsg, waLink, waMsg } from '@/lib/wa';
@@ -13,11 +13,12 @@ import type { Acct, Booking, Settings } from '@/lib/types';
 
 type Props = {
   booking: Booking;
+  allBookings: Booking[];
   settings: Settings;
   canDelete: boolean;
   initial?: { verify?: string | null; rec?: boolean; data?: boolean };
   onClose: () => void;
-  onChanged: (b: Booking) => void;
+  onChanged: (b: Booking | Booking[]) => void;
   onDeleted: (id: string) => void;
   onEdit: (id: string) => void;
   openClientPage: (id: string) => void;
@@ -35,13 +36,19 @@ function useArm() {
   return [armed, setArmed] as const;
 }
 
+const normMob = (m: string) => {
+  const d = m.replace(/\D/g, '');
+  return d.length === 12 && d.startsWith('91') ? d.slice(2) : d;
+};
+
 export default function Drawer({
-  booking: b, settings: S, canDelete, initial, onClose, onChanged, onDeleted, onEdit, openClientPage, notify,
+  booking: b, allBookings, settings: S, canDelete, initial, onClose, onChanged, onDeleted, onEdit, openClientPage, notify,
 }: Props) {
   const today = todayStr();
   const c = calc(b);
   const k = stKey(b);
   const bal = balance(b, c);
+  const sessions = bookingSessions(b);
 
   const [verifyId, setVerifyId] = useState<string | null>(initial?.verify ?? null);
   const [showRec, setShowRec] = useState(Boolean(initial?.rec));
@@ -50,12 +57,46 @@ export default function Drawer({
   const [busy, setBusy] = useState(false);
   const [armed, setArmed] = useArm();
 
+  // Other active bookings of this same client with a balance due (for combined/split payments).
+  const dueSiblings = useMemo(() => {
+    const mob = normMob(b.mobile);
+    return allBookings
+      .filter((x) => x.id !== b.id && x.status !== 'cancelled' && normMob(x.mobile) === mob)
+      .map((x) => {
+        const xc = calc(x);
+        const xDue = confirmed(x) ? balance(x, xc) : due(x, xc);
+        return { booking: x, dueAmt: r2(xDue) };
+      })
+      .filter((x) => x.dueAmt > 0);
+  }, [allBookings, b.id, b.mobile]);
+
+  // Verify-payment customization state
+  const vp = verifyId ? pays(b).find((p) => p.id === verifyId && !p.verified) : null;
+  const [vAmt, setVAmt] = useState('');
+  const [vMethod, setVMethod] = useState<Acct>('upsure');
+  const [vNote, setVNote] = useState('');
+  const [vSplits, setVSplits] = useState<Record<string, { on: boolean; amt: string }>>({});
+  const [vErr, setVErr] = useState('');
+
+  useEffect(() => {
+    if (vp) {
+      setVAmt(String(vp.amount));
+      setVMethod(vp.method);
+      setVNote(vp.note ?? '');
+      setVSplits({});
+      setVErr('');
+    }
+  }, [vp?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Record-a-payment form
   const recDefault = confirmed(b) ? bal : b.option === 'full' ? c.full : c.half;
   const [recAmt, setRecAmt] = useState(String(recDefault || ''));
   const [recMethod, setRecMethod] = useState<Acct>('cash');
   const [recDate, setRecDate] = useState(today);
   const [recOption, setRecOption] = useState<'half' | 'full'>('half');
+  const [recNote, setRecNote] = useState('');
+  const [recAllowOver, setRecAllowOver] = useState(false);
+  const [recSplits, setRecSplits] = useState<Record<string, { on: boolean; amt: string }>>({});
   const [recErr, setRecErr] = useState('');
 
   // Data-delivery form
@@ -74,14 +115,15 @@ export default function Drawer({
     };
   }, [onClose]);
 
-  const vp = verifyId ? pays(b).find((p) => p.id === verifyId && !p.verified) : null;
-
-  async function run<T>(fn: () => Promise<{ booking: Booking }>, after?: (b: Booking) => void) {
+  async function run(
+    fn: () => Promise<{ booking: Booking; updatedBookings?: Booking[] }>,
+    after?: (b: Booking) => void,
+  ) {
     setBusy(true);
     try {
-      const { booking } = await fn();
-      onChanged(booking);
-      after?.(booking);
+      const res = await fn();
+      onChanged(res.updatedBookings?.length ? res.updatedBookings : res.booking);
+      after?.(res.booking);
     } catch (e) {
       notify(e instanceof Error ? e.message : 'That did not work.', true);
     } finally {
@@ -89,15 +131,34 @@ export default function Drawer({
     }
   }
 
-  const verify = (pid: string, withMessage: boolean) =>
-    run(() => api.verifyPayment(b.id, pid), () => {
-      setVerifyId(null);
-      setNote(
-        withMessage
-          ? { text: 'Payment verified. WhatsApp opened with the confirmation message for the client.' }
-          : { text: 'Payment verified.', link: waConfirmLink(S, b, pid), msg: waConfirmMsg(S, b, pid) },
-      );
-    });
+  const buildVerifyPayload = () => {
+    const amount = r2(parseFloat(vAmt));
+    const splits = Object.entries(vSplits)
+      .filter(([, s]) => s.on)
+      .map(([bookingId, s]) => ({ bookingId, amount: r2(parseFloat(s.amt)) }))
+      .filter((s) => s.amount > 0);
+    return { amount, method: vMethod, note: vNote.trim() || undefined, splits };
+  };
+
+  async function verify(pid: string, withMessage: boolean) {
+    const payload = buildVerifyPayload();
+    if (!(payload.amount > 0)) { setVErr('Enter a valid amount.'); return; }
+    setVErr('');
+    await run(
+      () => api.verifyPayment(b.id, pid, payload),
+      (updated) => {
+        setVerifyId(null);
+        const msg = waConfirmMsg(S, updated, pid);
+        const link = waConfirmLink(S, updated, pid);
+        if (withMessage) {
+          window.open(link, '_blank', 'noopener');
+          setNote({ text: 'Payment verified. WhatsApp opened with the confirmation message for the client.', link, msg });
+        } else {
+          setNote({ text: 'Payment verified.', link, msg });
+        }
+      },
+    );
+  }
 
   const reject = (pid: string) =>
     run(() => api.removePayment(b.id, pid, true), () => {
@@ -111,20 +172,37 @@ export default function Drawer({
     run(() => api.deleteScreenshot(b.id, pid), () => setNote({ text: 'Screenshot deleted. The payment is kept.' }));
 
   async function saveRec() {
-    const amount = parseFloat(recAmt);
+    const amount = r2(parseFloat(recAmt));
     if (!(amount > 0)) { setRecErr('Enter the amount received.'); return; }
+    const splits = Object.entries(recSplits)
+      .filter(([, s]) => s.on)
+      .map(([bookingId, s]) => ({ bookingId, amount: r2(parseFloat(s.amt)) }))
+      .filter((s) => s.amount > 0);
+
     setRecErr('');
     setBusy(true);
     try {
-      const { booking, paymentId } = await api.recordPayment(b.id, {
-        amount, method: recMethod, date: recDate, option: b.option ?? recOption,
+      const res = await api.recordPayment(b.id, {
+        amount,
+        method: recMethod,
+        date: recDate,
+        option: b.option ?? recOption,
+        note: recNote.trim() || undefined,
+        allowOver: recAllowOver || undefined,
+        splits: splits.length ? splits : undefined,
       });
-      onChanged(booking);
+      onChanged(res.updatedBookings?.length ? res.updatedBookings : res.booking);
       setShowRec(false);
+      setRecNote('');
+      setRecSplits({});
+      setRecAllowOver(false);
+      const totalGot = r2(amount + splits.reduce((s, x) => s + x.amount, 0));
       setNote({
-        text: `${inr(amount)} recorded as received in ${ACCT[recMethod].toLowerCase()}.`,
-        link: waConfirmLink(S, booking, paymentId),
-        msg: waConfirmMsg(S, booking, paymentId),
+        text: splits.length
+          ? `${inr(totalGot)} recorded across ${splits.length + 1} bookings in ${ACCT[recMethod].toLowerCase()}.`
+          : `${inr(amount)} recorded as received in ${ACCT[recMethod].toLowerCase()}.`,
+        link: waConfirmLink(S, res.booking, res.paymentId),
+        msg: waConfirmMsg(S, res.booking, res.paymentId),
       });
     } catch (e) {
       setRecErr(e instanceof Error ? e.message : 'Could not save that payment.');
@@ -169,6 +247,16 @@ export default function Drawer({
     }
   }
 
+  const vSplitSum = Object.values(vSplits)
+    .filter((s) => s.on)
+    .reduce((sum, s) => sum + (parseFloat(s.amt) || 0), 0);
+  const vTotal = r2((parseFloat(vAmt) || 0) + vSplitSum);
+
+  const recSplitSum = Object.values(recSplits)
+    .filter((s) => s.on)
+    .reduce((sum, s) => sum + (parseFloat(s.amt) || 0), 0);
+  const recTotal = r2((parseFloat(recAmt) || 0) + recSplitSum);
+
   return (
     <div className="dw" role="dialog" aria-modal="true" aria-labelledby="dw-t">
       <div className="dw-bg" onClick={onClose} />
@@ -202,32 +290,101 @@ export default function Drawer({
                 ? <img src={vp.shot as string} alt="Payment screenshot sent by the client" />
                 : <p className="hint">No screenshot.</p>}
               <dl className="dl det">
-                <dt>Amount</dt><dd><b>{inr(vp.amount)}</b></dd>
-                <dt>Paid to</dt>
-                <dd>
-                  {ACCT[vp.method]}
-                  {vp.method !== 'cash' && (
-                    <><br /><span className="hint">{vp.method === 'upsure' ? S.upi1 : S.upi0}</span></>
-                  )}
-                </dd>
+                <dt>Submitted</dt><dd><b>{inr(vp.amount)}</b> · {pdt(vp.at)}</dd>
                 <dt>For</dt>
                 <dd>{confirmed(b) ? 'Remaining amount' : b.option === 'full' ? 'Full payment' : 'Half payment'}</dd>
-                <dt>Submitted</dt><dd>{pdt(vp.at)}</dd>
+                {vMethod !== 'cash' && (
+                  <>
+                    <dt>UPI ID</dt>
+                    <dd><span className="hint">{vMethod === 'upsure' ? S.upi1 : S.upi0}</span></dd>
+                  </>
+                )}
               </dl>
             </div>
-            <p className="hint">
-              Check that {inr(vp.amount)} has arrived in your {ACCT[vp.method]} before verifying.
+
+            <div className="two">
+              <div className="f">
+                <label htmlFor="v-amt">Amount for this booking (₹)</label>
+                <input id="v-amt" type="number" min="1" step="any" inputMode="decimal"
+                  value={vAmt} onChange={(e) => setVAmt(e.target.value)} />
+              </div>
+              <div className="f">
+                <label htmlFor="v-m">Received in</label>
+                <select id="v-m" value={vMethod} onChange={(e) => setVMethod(e.target.value as Acct)}>
+                  <option value="upsure">Upsure account</option>
+                  <option value="akash">Akash account</option>
+                  <option value="cash">Cash</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="f">
+              <label htmlFor="v-note">Note <span className="opt">(optional)</span></label>
+              <input id="v-note" placeholder="e.g. Combined transfer for Aura + Void"
+                value={vNote} onChange={(e) => setVNote(e.target.value)} />
+            </div>
+
+            {dueSiblings.length > 0 && (
+              <div className="splitbox">
+                <b style={{ fontSize: 14 }}>Also settle {b.name}&apos;s other unpaid booking(s) from this transfer</b>
+                <p className="hint" style={{ margin: '2px 0 8px' }}>
+                  If the client paid extra in this screenshot to cover another booking, tick it below:
+                </p>
+                {dueSiblings.map(({ booking: sib, dueAmt }) => {
+                  const st = vSplits[sib.id] ?? { on: false, amt: String(dueAmt) };
+                  return (
+                    <div className="splitrow" key={sib.id}>
+                      <label className="chk" style={{ minHeight: 36 }}>
+                        <input
+                          type="checkbox"
+                          checked={st.on}
+                          onChange={(e) =>
+                            setVSplits((prev) => ({
+                              ...prev,
+                              [sib.id]: { on: e.target.checked, amt: st.amt || String(dueAmt) },
+                            }))
+                          }
+                        />
+                        <span>
+                          <b>{sib.id}</b> · {bookingSessions(sib).map((s) => ROOMS[s.room].s).join(' + ')} · {fDs(sib.date)}
+                          <small>Balance due: {inr(dueAmt)}</small>
+                        </span>
+                      </label>
+                      {st.on && (
+                        <input
+                          type="number"
+                          min="1"
+                          step="any"
+                          inputMode="decimal"
+                          aria-label={`Amount for ${sib.id}`}
+                          value={st.amt}
+                          onChange={(e) =>
+                            setVSplits((prev) => ({
+                              ...prev,
+                              [sib.id]: { ...st, amt: e.target.value },
+                            }))
+                          }
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+                {vSplitSum > 0 && (
+                  <p className="hint" style={{ marginTop: 6 }}>
+                    Total verified across bookings: <b>{inr(vTotal)}</b>
+                  </p>
+                )}
+              </div>
+            )}
+
+            <span className="err">{vErr}</span>
+            <p className="hint" style={{ marginTop: 8 }}>
+              Check that {inr(vTotal)} has arrived in your {ACCT[vMethod]} before verifying.
             </p>
-            <div className="acts">
-              <a
-                className="btn sm"
-                href={waConfirmLink(S, b, vp.id)}
-                target="_blank"
-                rel="noopener"
-                onClick={() => verify(vp.id, true)}
-              >
+            <div className="acts" style={{ marginTop: 8 }}>
+              <button className="btn sm" type="button" disabled={busy} onClick={() => verify(vp.id, true)}>
                 Verify and send confirmation
-              </a>
+              </button>
               <button className="btn ghost sm" type="button" disabled={busy} onClick={() => verify(vp.id, false)}>
                 Verify without message
               </button>
@@ -284,11 +441,29 @@ export default function Drawer({
         <div className="dw-s">
           <h3>Booking</h3>
           <dl className="dl det">
-            <dt>Studio</dt><dd><span className={`rm ${rc(b.room)}`}>{ROOMS[b.room].name}</span></dd>
-            <dt>Service</dt><dd>{b.svcName}</dd>
-            <dt>Date</dt><dd>{fD(b.date)}</dd>
-            <dt>Time</dt><dd>{fT(b.start)} – {fTn(b.end)}</dd>
-            <dt>Duration</dt><dd>{fH(b.end - b.start)}</dd>
+            {sessions.length > 1 ? (
+              <>
+                <dt>Slots ({sessions.length})</dt>
+                <dd>
+                  {sessions.map((s, idx) => (
+                    <div key={s.id || idx} style={idx > 0 ? { marginTop: 6 } : undefined}>
+                      <span className={`rm ${rc(s.room)}`}>{ROOMS[s.room].name}</span>{' '}
+                      <span>{s.svcName}</span>
+                      <div className="hint">{fD(s.date)} · {fT(s.start)} – {fTn(s.end)} ({fH(s.end - s.start)})</div>
+                    </div>
+                  ))}
+                </dd>
+                <dt>Total duration</dt><dd>{fH(c.mins)}</dd>
+              </>
+            ) : (
+              <>
+                <dt>Studio</dt><dd><span className={`rm ${rc(b.room)}`}>{ROOMS[b.room].name}</span></dd>
+                <dt>Service</dt><dd>{b.svcName}</dd>
+                <dt>Date</dt><dd>{fD(b.date)}</dd>
+                <dt>Time</dt><dd>{fT(b.start)} – {fTn(b.end)}</dd>
+                <dt>Duration</dt><dd>{fH(b.end - b.start)}</dd>
+              </>
+            )}
             <dt>Created on</dt><dd>{pdt(b.at)}</dd>
           </dl>
         </div>
@@ -317,9 +492,11 @@ export default function Drawer({
                     : <span className="noshot">{p.method === 'cash' ? 'Cash' : 'No image'}</span>}
                   <div>
                     <b>{inr(p.amount)}</b> · {ACCT[p.method]}
+                    {p.groupId && <span className="tag">Combined</span>}
                     <div className="hint">
                       {pdt(p.at)} · {p.by === 'admin' ? 'Entered by studio' : 'Sent by client'}
                     </div>
+                    {p.note && <div className="hint">{p.note}</div>}
                     <span className={`pill ${p.verified ? 'p-ok' : 'p-chk'}`}>
                       {p.verified ? 'Verified' : 'Waiting for verification'}
                     </span>
@@ -372,7 +549,7 @@ export default function Drawer({
               </p>
               <div className="two">
                 <div className="f">
-                  <label htmlFor="r-amt">Amount (₹)</label>
+                  <label htmlFor="r-amt">Amount for this booking (₹)</label>
                   <input id="r-amt" type="number" min="1" step="any" inputMode="decimal"
                     value={recAmt} onChange={(e) => setRecAmt(e.target.value)} />
                 </div>
@@ -400,9 +577,74 @@ export default function Drawer({
                   </div>
                 )}
               </div>
+              <div className="f">
+                <label htmlFor="r-note">Note <span className="opt">(optional)</span></label>
+                <input id="r-note" placeholder="e.g. Combined ₹5,500 transfer for Aura + Void"
+                  value={recNote} onChange={(e) => setRecNote(e.target.value)} />
+              </div>
+
+              {dueSiblings.length > 0 && (
+                <div className="splitbox">
+                  <b style={{ fontSize: 14 }}>Also apply to {b.name}&apos;s other unpaid booking(s)</b>
+                  {dueSiblings.map(({ booking: sib, dueAmt }) => {
+                    const st = recSplits[sib.id] ?? { on: false, amt: String(dueAmt) };
+                    return (
+                      <div className="splitrow" key={sib.id}>
+                        <label className="chk" style={{ minHeight: 36 }}>
+                          <input
+                            type="checkbox"
+                            checked={st.on}
+                            onChange={(e) =>
+                              setRecSplits((prev) => ({
+                                ...prev,
+                                [sib.id]: { on: e.target.checked, amt: st.amt || String(dueAmt) },
+                              }))
+                            }
+                          />
+                          <span>
+                            <b>{sib.id}</b> · {bookingSessions(sib).map((s) => ROOMS[s.room].s).join(' + ')} · {fDs(sib.date)}
+                            <small>Balance due: {inr(dueAmt)}</small>
+                          </span>
+                        </label>
+                        {st.on && (
+                          <input
+                            type="number"
+                            min="1"
+                            step="any"
+                            inputMode="decimal"
+                            aria-label={`Amount for ${sib.id}`}
+                            value={st.amt}
+                            onChange={(e) =>
+                              setRecSplits((prev) => ({
+                                ...prev,
+                                [sib.id]: { ...st, amt: e.target.value },
+                              }))
+                            }
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                  {recSplitSum > 0 && (
+                    <p className="hint" style={{ marginTop: 6 }}>
+                      Combined total: <b>{inr(recTotal)}</b>
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {bal > 0 && (parseFloat(recAmt) || 0) > bal + 1 && !recSplitSum && (
+                <label className="chk" style={{ marginTop: 6 }}>
+                  <input type="checkbox" checked={recAllowOver} onChange={(e) => setRecAllowOver(e.target.checked)} />
+                  <span>Allow amount higher than current balance ({inr(bal)})</span>
+                </label>
+              )}
+
               <span className="err">{recErr}</span>
-              <div className="acts">
-                <button className="btn sm" type="button" disabled={busy} onClick={saveRec}>Save payment</button>
+              <div className="acts" style={{ marginTop: 10 }}>
+                <button className="btn sm" type="button" disabled={busy} onClick={saveRec}>
+                  {recSplitSum > 0 ? `Save combined ${inr(recTotal)}` : 'Save payment'}
+                </button>
                 <button className="btn ghost sm" type="button" onClick={() => setShowRec(false)}>Cancel</button>
               </div>
             </div>

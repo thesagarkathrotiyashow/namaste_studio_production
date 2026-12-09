@@ -2,7 +2,7 @@
    Ported from the preview app; the arithmetic is unchanged. */
 
 import { r2, inr, dayNum, addDays } from './format';
-import type { Acct, Booking, Item, Payment, Priceable, Room, Settings, SvcChoice } from './types';
+import type { Acct, Booking, BookingSession, Item, Payment, Priceable, Room, Settings, SvcChoice } from './types';
 
 export const ACCT: Record<Acct, string> = {
   upsure: 'Upsure account',
@@ -35,10 +35,54 @@ export type Calc = {
   off: number; full: number; half: number;
 };
 
+/** Expands a booking (single or multi-slot) into its list of studio sessions. */
+export function bookingSessions(b: {
+  room: Room;
+  svcId?: string;
+  svcName?: string;
+  rate: number;
+  unit: string;
+  date: string;
+  start: number | null;
+  end: number;
+  sessions?: BookingSession[];
+}): BookingSession[] {
+  if (b.sessions && b.sessions.length > 0) return b.sessions;
+  if (b.start == null) return [];
+  return [
+    {
+      id: 's1',
+      room: b.room,
+      svcId: b.svcId ?? '',
+      svcName: b.svcName ?? '',
+      rate: b.rate,
+      unit: b.unit === 'fixed' ? 'fixed' : 'hour',
+      date: b.date,
+      start: b.start,
+      end: b.end,
+    },
+  ];
+}
+
+export const hasOutdoor = (b: { room: Room; sessions?: BookingSession[] }) =>
+  b.sessions && b.sessions.length > 0 ? b.sessions.some((s) => s.room === 'outdoor') : b.room === 'outdoor';
+
 /** Every amount shown anywhere comes from here. */
 export function calc(b: Priceable): Calc {
-  const mins = b.start == null ? 0 : b.end - b.start;
-  const svc = r2(b.unit === 'fixed' ? b.rate : (b.rate * mins) / 60);
+  const hasSessions = Boolean(b.sessions && b.sessions.length > 0);
+  const mins = hasSessions
+    ? b.sessions!.reduce((s, x) => s + Math.max(0, x.end - x.start), 0)
+    : b.start == null
+      ? 0
+      : b.end - b.start;
+  const svc = hasSessions
+    ? r2(
+        b.sessions!.reduce(
+          (s, x) => s + (x.unit === 'fixed' ? x.rate : (x.rate * Math.max(0, x.end - x.start)) / 60),
+          0,
+        ),
+      )
+    : r2(b.unit === 'fixed' ? b.rate : (b.rate * mins) / 60);
   const add = r2(lineSum(b.items.filter((i) => i.kind === 'addon')));
   const ed = r2(lineSum(b.items.filter((i) => i.kind === 'edit')));
   const tr = r2(b.travel || 0);
@@ -74,7 +118,8 @@ export const balance = (b: Booking, c: Calc) => (confirmed(b) ? Math.max(0, r2(d
 export const money0 = (p: number) => (p ? inr(p) : 'Included');
 export const itemLabel = (i: Item) =>
   i.name + (i.unit === 'minute' ? ` (${i.qty} min)` : i.qty > 1 ? ` ×${i.qty}` : '');
-export const hrsOf = (b: Booking) => (b.end - b.start) / 60;
+export const hrsOf = (b: Booking) =>
+  bookingSessions(b).reduce((s, x) => s + (x.end - x.start), 0) / 60;
 export const gbFor = (S: Settings, b: Booking) => Math.ceil((S.gbPerHour || 60) * hrsOf(b));
 
 /** Which UPI account this booking is paid into. */
@@ -134,24 +179,45 @@ export const stText = (b: Booking) => {
 };
 
 /* ---- slot conflicts ---- */
-/** Does this room already have a booking across [a,z) on day d? */
-export const occupied = (list: Booking[], R: Room, d: string, a: number, z: number, exceptId?: string | null) => {
+export type SlotWindow = { room: Room; date: string; start: number; end: number };
+
+const slotOverlap = (d1: string, a1: number, z1: number, d2: string, a2: number, z2: number) =>
+  dayNum(d1) * 1440 + a1 < dayNum(d2) * 1440 + z2 && dayNum(d1) * 1440 + z1 > dayNum(d2) * 1440 + a2;
+
+/** Does this room already have a booking (or sibling session) across [a,z) on day d? */
+export const occupied = (
+  list: Booking[],
+  R: Room,
+  d: string,
+  a: number,
+  z: number,
+  exceptId?: string | null,
+  extraSessions?: SlotWindow[],
+) => {
   if (!d) return false;
-  const A = dayNum(d) * 1440 + a;
-  const Z = dayNum(d) * 1440 + z;
+  if (extraSessions?.some((s) => s.room === R && s.date && slotOverlap(d, a, z, s.date, s.start, s.end))) {
+    return true;
+  }
   return list.some(
     (b) =>
-      b.room === R &&
       b.id !== exceptId &&
       b.status !== 'cancelled' &&
-      A < dayNum(b.date) * 1440 + b.end &&
-      Z > dayNum(b.date) * 1440 + b.start,
+      bookingSessions(b).some((s) => s.room === R && slotOverlap(d, a, z, s.date, s.start, s.end)),
   );
 };
 /** Outdoor shoots never block a studio room, so they are always free. */
-export const isFree = (list: Booking[], R: Room, d: string, a: number, z: number, exceptId?: string | null) =>
-  R === 'outdoor' || !occupied(list, R, d, a, z, exceptId);
+export const isFree = (
+  list: Booking[],
+  R: Room,
+  d: string,
+  a: number,
+  z: number,
+  exceptId?: string | null,
+  extraSessions?: SlotWindow[],
+) => R === 'outdoor' || !occupied(list, R, d, a, z, exceptId, extraSessions);
 
 export const sortedBookings = (L: Booking[]) =>
   [...L].sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start);
-export const onDay = (b: Booking, d: string) => b.date === d || (b.end > 1440 && addDays(b.date, 1) === d);
+export const sessionOnDay = (s: { date: string; end: number }, d: string) =>
+  s.date === d || (s.end > 1440 && addDays(s.date, 1) === d);
+export const onDay = (b: Booking, d: string) => bookingSessions(b).some((s) => sessionOnDay(s, d));

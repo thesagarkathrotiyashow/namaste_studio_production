@@ -11,7 +11,7 @@ export type PublicView = {
   booking: {
     id: string; name: string; mobile: string; email: string;
     room: Booking['room']; svcName: string; date: string; start: number; end: number;
-    rate: number; unit: Booking['unit']; items: Booking['items']; travel: number;
+    rate: number; unit: Booking['unit']; sessions?: Booking['sessions']; items: Booking['items']; travel: number;
     discType: Booking['discType']; discVal: number; gst: boolean;
     fullDisc: Booking['fullDisc']; promo: Booking['promo'];
     status: Booking['status']; option: Booking['option'];
@@ -46,7 +46,7 @@ export function publicView(S: Settings, b: Booking): PublicView {
     booking: {
       id: b.id, name: b.name, mobile: b.mobile, email: b.email,
       room: b.room, svcName: b.svcName, date: b.date, start: b.start, end: b.end,
-      rate: b.rate, unit: b.unit, items: b.items, travel: b.travel,
+      rate: b.rate, unit: b.unit, sessions: b.sessions, items: b.items, travel: b.travel,
       discType: b.discType, discVal: b.discVal, gst: b.gst,
       fullDisc: b.fullDisc, promo: b.promo ?? null,
       status: b.status, option: b.option,

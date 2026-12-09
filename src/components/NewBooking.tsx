@@ -2,12 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import DateButton from './DateButton';
-import { addDays, fD, fH, fT, fTn, inr, r2, ROOMS, rc, todayStr } from '@/lib/format';
-import { calc, fpFor, isFree, money0, svcList, unitWord } from '@/lib/money';
+import { addDays, fD, fDs, fH, fT, fTn, inr, r2, ROOMS, rc, todayStr } from '@/lib/format';
+import { bookingSessions, calc, fpFor, isFree, money0, svcList, unitWord, type SlotWindow } from '@/lib/money';
 import { renderAllView, renderDayStrip, renderLines } from '@/lib/render';
 import { waLink, waMsg } from '@/lib/wa';
 import * as api from '@/lib/client';
-import type { Booking, BookingDraft, Item, Room, Settings } from '@/lib/types';
+import type { Booking, BookingDraft, BookingSession, Item, Room, Settings } from '@/lib/types';
 
 type ItemState = { on: boolean; qty: number | string; price: number | string };
 
@@ -17,6 +17,17 @@ type PastClient = {
   email: string;
   count: number;
   lastAt: number;
+};
+
+type SessionForm = {
+  id: string;
+  room: Room;
+  svcId: string;
+  rate: string;
+  date: string;
+  start: number | null;
+  end: number | null;
+  pick: 'start' | 'end';
 };
 
 type Props = {
@@ -32,6 +43,20 @@ type Props = {
 
 const blankErrors = { name: '', mobile: '', date: '', time: '', rate: '', disc: '', gst: '' };
 
+function makeSlot(S: Settings, room: Room, date: string, id: string): SessionForm {
+  const first = svcList(S, room)[0];
+  return {
+    id,
+    room,
+    svcId: first?.id ?? '',
+    rate: String(first?.price ?? ''),
+    date,
+    start: null,
+    end: null,
+    pick: 'start',
+  };
+}
+
 export default function NewBooking({
   settings: S, bookings, editing, presetDate, onSaved, onCancelEdit, openClientPage, openDetail,
 }: Props) {
@@ -40,13 +65,7 @@ export default function NewBooking({
   const [name, setName] = useState('');
   const [mobile, setMobile] = useState('');
   const [email, setEmail] = useState('');
-  const [room, setRoom] = useState<Room>('aura');
-  const [svcId, setSvcId] = useState('');
-  const [rate, setRate] = useState('');
-  const [date, setDate] = useState(addDays(today, 1));
-  const [start, setStart] = useState<number | null>(null);
-  const [end, setEnd] = useState<number | null>(null);
-  const [pick, setPick] = useState<'start' | 'end'>('start');
+  const [slots, setSlots] = useState<SessionForm[]>(() => [makeSlot(S, 'aura', addDays(today, 1), 's1')]);
   const [items, setItems] = useState<Record<string, ItemState>>({});
   const [travel, setTravel] = useState('');
   const [dtype, setDtype] = useState<'pct' | 'amt'>('pct');
@@ -138,17 +157,15 @@ export default function NewBooking({
     setEmail('');
   };
 
-  /* The service list for this room, plus the one saved on a booking being
-     edited if it has since been removed from the price list. */
-  const services = useMemo(() => {
-    const list = svcList(S, room);
-    if (editing && editing.room === room && !list.some((s) => s.id === editing.svcId)) {
-      return [{ id: editing.svcId, name: editing.svcName, price: editing.rate, unit: editing.unit as 'hour' | 'fixed' }, ...list];
-    }
-    return list;
-  }, [S, room, editing]);
-
-  const svc = services.find((s) => s.id === svcId) ?? services[0];
+  /* Services available for a room, keeping any legacy service saved on the edited booking. */
+  const servicesFor = (r: Room) => {
+    const list = svcList(S, r);
+    const saved = editing ? bookingSessions(editing).filter((s) => s.room === r) : [];
+    const extras = saved
+      .filter((s) => !list.some((x) => x.id === s.svcId))
+      .map((s) => ({ id: s.svcId, name: s.svcName, price: s.rate, unit: s.unit }));
+    return [...extras, ...list];
+  };
 
   /* The add-on and editing catalogues, plus anything saved on this booking. */
   const catalogue = useMemo(() => {
@@ -169,12 +186,19 @@ export default function NewBooking({
       setName(editing.name);
       setMobile(editing.mobile);
       setEmail(editing.email || '');
-      setRoom(editing.room);
-      setSvcId(editing.svcId);
-      setRate(String(editing.rate));
-      setDate(editing.date);
-      setStart(editing.start);
-      setEnd(editing.end);
+      const savedSlots = bookingSessions(editing);
+      setSlots(
+        savedSlots.map((s, idx) => ({
+          id: s.id || `s${idx + 1}`,
+          room: s.room,
+          svcId: s.svcId,
+          rate: String(s.rate),
+          date: s.date,
+          start: s.start,
+          end: s.end,
+          pick: 'start' as const,
+        })),
+      );
       setTravel(editing.travel ? String(editing.travel) : '');
       setDtype(editing.discType);
       setDval(editing.discVal ? String(editing.discVal) : '');
@@ -188,33 +212,90 @@ export default function NewBooking({
       setErrors(blankErrors);
     } else {
       setName(''); setMobile(''); setEmail('');
-      setRoom('aura'); setDate(presetDate || addDays(today, 1));
-      setStart(null); setEnd(null); setPick('start');
+      setSlots([makeSlot(S, 'aura', presetDate || addDays(today, 1), 's1')]);
       setItems({}); setTravel(''); setDtype('pct'); setDval(''); setGst(false);
       setOption(''); setStatus('active'); setErrors(blankErrors);
       setClientQuery(''); setPickedMobile(null); setClientOpen(false);
-      const first = svcList(S, 'aura')[0];
-      setSvcId(first?.id ?? '');
-      setRate(String(first?.price ?? ''));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editing, presetDate]);
 
-  /* Changing the room re-picks the service and its listed price. */
-  const changeRoom = (r: Room) => {
-    setRoom(r);
-    const list = svcList(S, r);
-    const keep = list.find((s) => s.id === svcId);
-    const next = keep ?? list[0];
-    setSvcId(next.id);
-    setRate(String(next.price));
-    setStart(null); setEnd(null); setPick('start');
+  const others = useMemo(() => bookings, [bookings]);
+  const exId = editing?.id ?? null;
+
+  const siblingWindows = (skipIdx: number, list: SessionForm[] = slots): SlotWindow[] =>
+    list
+      .filter((s, j) => j !== skipIdx && s.start != null && s.end != null)
+      .map((s) => ({ room: s.room, date: s.date, start: s.start!, end: s.end! }));
+
+  const patchSlot = (idx: number, fn: (cur: SessionForm) => SessionForm) => {
+    setSlots((prev) => prev.map((s, j) => (j === idx ? fn(s) : s)));
   };
 
-  const changeSvc = (id: string) => {
-    setSvcId(id);
-    const s = services.find((x) => x.id === id);
-    if (s) setRate(String(s.price));
+  const changeSlotRoom = (idx: number, r: Room) => {
+    const list = servicesFor(r);
+    patchSlot(idx, (cur) => {
+      const keep = list.find((s) => s.id === cur.svcId);
+      const next = keep ?? list[0];
+      const sibs = siblingWindows(idx);
+      const keepTime =
+        cur.start != null && cur.end != null && isFree(others, r, cur.date, cur.start, cur.end, exId, sibs);
+      return {
+        ...cur,
+        room: r,
+        svcId: next?.id ?? '',
+        rate: String(next?.price ?? ''),
+        start: keepTime ? cur.start : null,
+        end: keepTime ? cur.end : null,
+        pick: keepTime ? cur.pick : 'start',
+      };
+    });
+  };
+
+  const changeSlotSvc = (idx: number, id: string) => {
+    patchSlot(idx, (cur) => {
+      const list = servicesFor(cur.room);
+      const s = list.find((x) => x.id === id);
+      return { ...cur, svcId: id, rate: s ? String(s.price) : cur.rate };
+    });
+  };
+
+  const changeSlotDate = (idx: number, d: string) => {
+    patchSlot(idx, (cur) => {
+      const sibs = siblingWindows(idx);
+      const keepTime =
+        cur.start != null && cur.end != null && isFree(others, cur.room, d, cur.start, cur.end, exId, sibs);
+      return {
+        ...cur,
+        date: d,
+        start: keepTime ? cur.start : null,
+        end: keepTime ? cur.end : null,
+        pick: 'start',
+      };
+    });
+    setErrors((p) => ({ ...p, date: '', time: '' }));
+  };
+
+  const addAnotherSlot = () => {
+    setSlots((prev) => {
+      const last = prev[prev.length - 1];
+      const nextRoom: Room = last.room === 'aura' ? 'void' : last.room === 'void' ? 'aura' : 'aura';
+      const nextDate = last.date || addDays(today, 1);
+      const base = makeSlot(S, nextRoom, nextDate, 's' + Date.now().toString(36));
+      const sibs: SlotWindow[] = prev
+        .filter((s) => s.start != null && s.end != null)
+        .map((s) => ({ room: s.room, date: s.date, start: s.start!, end: s.end! }));
+      // Suggest the immediate next 1-hour slot if free in the next studio.
+      if (last.end != null && last.end <= 1380 && isFree(others, nextRoom, nextDate, last.end, last.end + 60, exId, sibs)) {
+        base.start = last.end;
+        base.end = last.end + 60;
+      }
+      return [...prev, base];
+    });
+  };
+
+  const removeSlot = (idx: number) => {
+    setSlots((prev) => (prev.length > 1 ? prev.filter((_, j) => j !== idx) : prev));
   };
 
   const itemState = (id: string, unit: string): ItemState =>
@@ -226,6 +307,8 @@ export default function NewBooking({
       return { ...prev, [id]: { ...cur, ...patch } };
     });
   };
+
+  const anyOutdoor = slots.some((s) => s.room === 'outdoor');
 
   /* ---- what the form currently adds up to ---- */
   const draft: BookingDraft = useMemo(() => {
@@ -243,23 +326,41 @@ export default function NewBooking({
         };
       });
 
+    const parsedSessions: BookingSession[] = slots.map((sl) => {
+      const list = servicesFor(sl.room);
+      const svc = list.find((x) => x.id === sl.svcId) ?? list[0];
+      return {
+        id: sl.id,
+        room: sl.room,
+        svcId: svc?.id ?? '',
+        svcName: svc?.name ?? '',
+        rate: Math.max(0, parseFloat(sl.rate) || 0),
+        unit: svc?.unit ?? 'hour',
+        date: sl.date,
+        start: sl.start ?? 0,
+        end: sl.end ?? 0,
+      };
+    });
+
+    const primary = parsedSessions[0];
     const keptFullDisc =
-      editing && editing.svcId === (svc?.id ?? '') ? editing.fullDisc : fpFor(S, svc?.id ?? '');
+      editing && editing.svcId === primary.svcId ? editing.fullDisc : fpFor(S, primary.svcId);
 
     return {
       name: name.trim(),
       mobile: mobile.replace(/\D/g, ''),
       email: email.trim(),
-      room,
-      svcId: svc?.id ?? '',
-      svcName: svc?.name ?? '',
-      rate: Math.max(0, parseFloat(rate) || 0),
-      unit: svc?.unit ?? 'hour',
-      date,
-      start: start ?? 0,
-      end: end ?? 0,
+      room: primary.room,
+      svcId: primary.svcId,
+      svcName: primary.svcName,
+      rate: primary.rate,
+      unit: primary.unit,
+      date: primary.date,
+      start: primary.start,
+      end: primary.end,
+      sessions: parsedSessions,
       items: chosen,
-      travel: room === 'outdoor' ? Math.max(0, parseFloat(travel) || 0) : 0,
+      travel: anyOutdoor ? Math.max(0, parseFloat(travel) || 0) : 0,
       discType: dtype,
       discVal: Math.max(0, parseFloat(dval) || 0),
       gst,
@@ -269,56 +370,34 @@ export default function NewBooking({
       dataShared: editing?.dataShared ?? null,
       rejected: editing?.rejected ?? false,
     };
-  }, [catalogue, items, name, mobile, email, room, svc, rate, date, start, end, travel, dtype, dval, gst, editing, S]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [catalogue, items, name, mobile, email, slots, anyOutdoor, travel, dtype, dval, gst, editing, S]);
 
-  const c = useMemo(() => calc({ ...draft, start }), [draft, start]);
+  const c = useMemo(
+    () =>
+      calc({
+        ...draft,
+        start: slots[0]?.start ?? null,
+        sessions: draft.sessions?.map((s, idx) => ({
+          ...s,
+          start: slots[idx]?.start ?? 0,
+          end: slots[idx]?.start != null ? (slots[idx]?.end ?? 0) : 0,
+        })),
+      }),
+    [draft, slots],
+  );
   const payUpi = gst ? S.upi1 : S.upi0;
 
-  /* ---- time pickers ---- */
-  const others = useMemo(() => bookings, [bookings]);
-  const exId = editing?.id ?? null;
-
-  useEffect(() => {
-    // Drop a selection that a change of room or date has made impossible.
-    if (start != null && end != null && !isFree(others, room, date, start, end, exId)) {
-      setStart(null); setEnd(null); setPick('start');
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [room, date]);
-
-  const startOptions = useMemo(() => {
-    const out: { t: number; ok: boolean }[] = [];
-    for (let t = 0; t < 1440; t += 30) out.push({ t, ok: isFree(others, room, date, t, t + 30, exId) });
-    return out;
-  }, [others, room, date, exId]);
-
-  const endOptions = useMemo(() => {
-    if (start == null) return [];
-    const out: number[] = [];
-    for (let t = start + 30; t <= start + 1440; t += 30) {
-      if (!isFree(others, room, date, start, t, exId)) break;
-      out.push(t);
-    }
-    return out;
-  }, [others, room, date, start, exId]);
-
-  const stripHtml = renderDayStrip(others, room, date, start, end, true, exId);
-  const allHtml = renderAllView(others, room, date, start, end, exId);
-
-  const onStrip = (e: React.MouseEvent<HTMLDivElement>) => {
-    const btn = (e.target as HTMLElement).closest('button[data-t]') as HTMLButtonElement | null;
-    if (!btn || btn.classList.contains('bk')) return;
-    const t = Number(btn.dataset.t);
-    if (pick === 'end' && start != null && t >= start && isFree(others, room, date, start, t + 30, exId)) {
-      setEnd(t + 30);
-      setPick('start');
-    } else {
-      setStart(t);
-      setEnd(t + 30);
-      setPick('end');
-    }
-    setErrors((p) => ({ ...p, time: '' }));
-  };
+  const primarySlot = slots[0];
+  const allHtml = renderAllView(
+    others,
+    primarySlot.room,
+    primarySlot.date,
+    primarySlot.start,
+    primarySlot.end,
+    exId,
+    siblingWindows(0),
+  );
 
   /* ---- saving ---- */
   async function submit(e: React.FormEvent) {
@@ -326,17 +405,32 @@ export default function NewBooking({
     let mob = mobile.replace(/\D/g, '');
     if (mob.length === 12 && mob.startsWith('91')) mob = mob.slice(2);
 
+    let timeErr = '';
+    for (let i = 0; i < slots.length; i++) {
+      const sl = slots[i];
+      if (!sl.date) { timeErr = 'Choose a date for every slot.'; break; }
+      if (sl.start == null || sl.end == null) {
+        timeErr = slots.length > 1 ? `Choose a start and end time for Slot ${i + 1}.` : 'Choose a start and end time.';
+        break;
+      }
+      if (!isFree(others, sl.room, sl.date, sl.start, sl.end, exId, siblingWindows(i))) {
+        timeErr =
+          slots.length > 1
+            ? `Slot ${i + 1} overlaps another booking or another slot in this studio.`
+            : 'This time overlaps another booking in this studio.';
+        break;
+      }
+    }
+
+    const rateErr = slots.some((sl) => sl.rate === '') ? 'Enter the studio price for every slot.' : '';
+    const dateErr = slots.some((sl) => !sl.date) ? 'Choose a date.' : '';
+
     const next = {
       name: name.trim() ? '' : "Enter the client's name.",
       mobile: /^\d{10}$/.test(mob) ? '' : 'Enter a 10-digit mobile number.',
-      date: date ? '' : 'Choose a date.',
-      time:
-        start == null || end == null
-          ? 'Choose a start and end time.'
-          : isFree(others, room, date, start, end, exId)
-            ? ''
-            : 'This time overlaps another booking in this studio.',
-      rate: rate === '' ? 'Enter the studio price.' : '',
+      date: dateErr,
+      time: timeErr,
+      rate: rateErr,
       disc:
         dtype === 'pct' && draft.discVal > 100
           ? 'A percent discount can be at most 100%.'
@@ -366,8 +460,8 @@ export default function NewBooking({
         // Start a clean form for the next booking.
         setName(''); setMobile(''); setEmail('');
         setClientQuery(''); setPickedMobile(null); setClientOpen(false);
+        setSlots([makeSlot(S, 'aura', addDays(today, 1), 's1')]);
         setItems({}); setTravel(''); setDval(''); setGst(false);
-        setStart(null); setEnd(null); setPick('start');
       }
       setCopied('Copy message');
       setTimeout(() => doneRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0);
@@ -430,7 +524,7 @@ export default function NewBooking({
     <section>
       {editing && (
         <div className="editbar" role="status">
-          <span>Editing booking <b>{editing.id}</b>. Change anything, then press Save changes.</span>
+          <span>Editing booking <b>{editing.id}</b>. Change anything or add another slot, then press Save changes.</span>
           <button type="button" className="btn ghost sm" onClick={onCancelEdit}>Cancel editing</button>
         </div>
       )}
@@ -443,8 +537,10 @@ export default function NewBooking({
               : `Booking ${done.booking.id} saved. The slot is on hold.`}
           </h2>
           <p className="hint">
-            {done.booking.name} · {ROOMS[done.booking.room].name} · {fD(done.booking.date)},{' '}
-            {fT(done.booking.start)} – {fTn(done.booking.end)}
+            {done.booking.name} ·{' '}
+            {bookingSessions(done.booking)
+              .map((s) => `${ROOMS[s.room].name} (${fD(s.date)}, ${fT(s.start)} – ${fTn(s.end)})`)
+              .join(' + ')}
           </p>
           {!done.edited && <div className="msg" aria-label="WhatsApp message">{waMsg(S, done.booking)}</div>}
           <div className="acts" style={done.edited ? { marginTop: 14 } : undefined}>
@@ -591,83 +687,138 @@ export default function NewBooking({
 
           <fieldset>
             <legend>Booking information</legend>
-            <div className="f">
-              <span className="lab">Studio room <span className="req">*</span></span>
-              <div className="seg">
-                {(['aura', 'void', 'outdoor'] as Room[]).map((r) => (
-                  <button key={r} type="button" data-r={r} aria-pressed={room === r} onClick={() => changeRoom(r)}>
-                    {ROOMS[r].name}
-                  </button>
-                ))}
-              </div>
-            </div>
 
-            <div className="f">
-              <label htmlFor="service">Service <span className="req">*</span></label>
-              <select id="service" value={svc?.id ?? ''} onChange={(e) => changeSvc(e.target.value)}>
-                {services.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} · {inr(s.price)}{s.unit === 'hour' ? '/hr' : ''}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {slots.map((sl, idx) => {
+              const services = servicesFor(sl.room);
+              const svc = services.find((x) => x.id === sl.svcId) ?? services[0];
+              const sibs = siblingWindows(idx);
+              const startOptions: { t: number; ok: boolean }[] = [];
+              for (let t = 0; t < 1440; t += 30) {
+                startOptions.push({ t, ok: isFree(others, sl.room, sl.date, t, t + 30, exId, sibs) });
+              }
+              const endOptions: number[] = [];
+              if (sl.start != null) {
+                for (let t = sl.start + 30; t <= sl.start + 1440; t += 30) {
+                  if (!isFree(others, sl.room, sl.date, sl.start, t, exId, sibs)) break;
+                  endOptions.push(t);
+                }
+              }
+              const stripHtml = renderDayStrip(others, sl.room, sl.date, sl.start, sl.end, true, exId, sibs);
 
-            <div className="f">
-              <span className="lab">Date <span className="req">*</span></span>
-              <DateButton value={date} min={null} onPick={(d) => {
-                setDate(d); setStart(null); setEnd(null); setPick('start');
-                setErrors((p) => ({ ...p, date: '' }));
-              }} />
-              <span className="err" id="e-date">{errors.date}</span>
-            </div>
+              const onStrip = (e: React.MouseEvent<HTMLDivElement>) => {
+                const btn = (e.target as HTMLElement).closest('button[data-t]') as HTMLButtonElement | null;
+                if (!btn || btn.classList.contains('bk')) return;
+                const t = Number(btn.dataset.t);
+                patchSlot(idx, (cur) => {
+                  if (cur.pick === 'end' && cur.start != null && t >= cur.start && isFree(others, cur.room, cur.date, cur.start, t + 30, exId, sibs)) {
+                    return { ...cur, end: t + 30, pick: 'start' };
+                  }
+                  return { ...cur, start: t, end: t + 30, pick: 'end' };
+                });
+                setErrors((p) => ({ ...p, time: '' }));
+              };
 
-            <div className="two">
-              <div className="f">
-                <label htmlFor="start">Start time <span className="req">*</span></label>
-                <select id="start" value={start ?? ''} onChange={(e) => {
-                  const v = e.target.value;
-                  if (v === '') { setStart(null); setEnd(null); }
-                  else { setStart(+v); setEnd(+v + 30); }
-                  setPick('end');
-                  setErrors((p) => ({ ...p, time: '' }));
-                }}>
-                  <option value="">Choose</option>
-                  {startOptions.map((o) => (
-                    <option key={o.t} value={o.t} disabled={!o.ok}>
-                      {fT(o.t)}{o.ok ? '' : ' (booked)'}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="f">
-                <label htmlFor="end">End time <span className="req">*</span></label>
-                <select id="end" value={end ?? ''} onChange={(e) => {
-                  if (e.target.value !== '') setEnd(+e.target.value);
-                  setPick('start');
-                }}>
-                  <option value="">Choose</option>
-                  {endOptions.map((t) => <option key={t} value={t}>{fTn(t)}</option>)}
-                </select>
-              </div>
-            </div>
+              return (
+                <div className={slots.length > 1 ? 'slotbox' : undefined} key={sl.id}>
+                  {slots.length > 1 && (
+                    <div className="sloth">
+                      <strong>Slot {idx + 1} · {ROOMS[sl.room].name}</strong>
+                      <button type="button" className="mini" style={{ margin: 0 }} onClick={() => removeSlot(idx)}>
+                        Remove slot
+                      </button>
+                    </div>
+                  )}
 
-            <div className="dvh">
-              <span className="lab">Day view · {ROOMS[room].name}</span>
-              <span className="opt">
-                {start != null && end != null ? `${fT(start)} to ${fTn(end)} · ${fH(end - start)}` : ''}
+                  <div className="f">
+                    <span className="lab">Studio room <span className="req">*</span></span>
+                    <div className="seg">
+                      {(['aura', 'void', 'outdoor'] as Room[]).map((r) => (
+                        <button key={r} type="button" data-r={r} aria-pressed={sl.room === r} onClick={() => changeSlotRoom(idx, r)}>
+                          {ROOMS[r].name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="f">
+                    <label htmlFor={`service-${sl.id}`}>Service <span className="req">*</span></label>
+                    <select id={`service-${sl.id}`} value={svc?.id ?? ''} onChange={(e) => changeSlotSvc(idx, e.target.value)}>
+                      {services.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} · {inr(s.price)}{s.unit === 'hour' ? '/hr' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="f">
+                    <span className="lab">Date <span className="req">*</span></span>
+                    <DateButton value={sl.date} min={null} onPick={(d) => changeSlotDate(idx, d)} />
+                  </div>
+
+                  <div className="two">
+                    <div className="f">
+                      <label htmlFor={`start-${sl.id}`}>Start time <span className="req">*</span></label>
+                      <select id={`start-${sl.id}`} value={sl.start ?? ''} onChange={(e) => {
+                        const v = e.target.value;
+                        patchSlot(idx, (cur) =>
+                          v === ''
+                            ? { ...cur, start: null, end: null, pick: 'end' }
+                            : { ...cur, start: +v, end: +v + 30, pick: 'end' },
+                        );
+                        setErrors((p) => ({ ...p, time: '' }));
+                      }}>
+                        <option value="">Choose</option>
+                        {startOptions.map((o) => (
+                          <option key={o.t} value={o.t} disabled={!o.ok}>
+                            {fT(o.t)}{o.ok ? '' : ' (booked)'}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="f">
+                      <label htmlFor={`end-${sl.id}`}>End time <span className="req">*</span></label>
+                      <select id={`end-${sl.id}`} value={sl.end ?? ''} onChange={(e) => {
+                        const v = e.target.value;
+                        patchSlot(idx, (cur) => (v !== '' ? { ...cur, end: +v, pick: 'start' } : { ...cur, pick: 'start' }));
+                      }}>
+                        <option value="">Choose</option>
+                        {endOptions.map((t) => <option key={t} value={t}>{fTn(t)}</option>)}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="dvh">
+                    <span className="lab">Day view · {ROOMS[sl.room].name}</span>
+                    <span className="opt">
+                      {sl.start != null && sl.end != null ? `${fT(sl.start)} to ${fTn(sl.end)} · ${fH(sl.end - sl.start)}` : ''}
+                    </span>
+                  </div>
+                  <div onClick={onStrip} dangerouslySetInnerHTML={{ __html: stripHtml }} />
+                  <div className="key">
+                    <span><i />Free</span><span><i className="k2" />Already booked</span><span><i className="k3" />This slot</span>
+                  </div>
+                  <p className="hint">
+                    {sl.room === 'outdoor'
+                      ? "Outdoor shoots don't use a studio room, so they never block Aura or Void. Pick the shoot time."
+                      : 'Tap a free half-hour to set the start, then tap a later one to set the end. For a booking past midnight, pick the end time from the list.'}
+                  </p>
+                </div>
+              );
+            })}
+
+            <span className="err" id="e-date">{errors.date}</span>
+            <span className="err" id="e-time">{errors.time}</span>
+
+            <div style={{ marginTop: 14 }}>
+              <button type="button" className="btn ghost sm" onClick={addAnotherSlot}>
+                + Add another studio / slot
+              </button>
+              <span className="hint" style={{ marginLeft: 10 }}>
+                Combine Aura, Void or another day under this same booking and bill.
               </span>
             </div>
-            <div onClick={onStrip} dangerouslySetInnerHTML={{ __html: stripHtml }} />
-            <div className="key">
-              <span><i />Free</span><span><i className="k2" />Already booked</span><span><i className="k3" />This booking</span>
-            </div>
-            <p className="hint">
-              {room === 'outdoor'
-                ? "Outdoor shoots don't use a studio room, so they never block Aura or Void. Pick the shoot time."
-                : 'Tap a free half-hour to set the start, then tap a later one to set the end. For a booking past midnight, pick the end time from the list.'}
-            </p>
-            <span className="err" id="e-time">{errors.time}</span>
+
             <div className="allv" dangerouslySetInnerHTML={{ __html: allHtml }} />
           </fieldset>
 
@@ -684,7 +835,7 @@ export default function NewBooking({
             <div className="items">{catalogue.edits.map(itemRow)}</div>
           </fieldset>
 
-          {room === 'outdoor' && (
+          {anyOutdoor && (
             <fieldset>
               <legend>Travel cost</legend>
               <div className="f">
@@ -698,25 +849,36 @@ export default function NewBooking({
           <fieldset>
             <legend>Price</legend>
             <div className="pb">
-              <div className="pr">
-                <div>
-                  <b style={{ fontWeight: 500 }}>{svc?.name}</b>
-                  <small>
-                    Price list: {inr(svc?.price ?? 0)}{svc?.unit === 'hour' ? ' per hour' : ', fixed'}
-                    {room === 'outdoor' ? '' : ' in ' + ROOMS[room].name}. You can change it for this booking.
-                  </small>
-                </div>
-                <div className="rin">
-                  <label htmlFor="rate" className="vh">Studio price</label>
-                  ₹<input id="rate" type="number" min="0" step="1" inputMode="decimal"
-                    value={rate} onChange={(e) => setRate(e.target.value)} />
-                  <span>{svc?.unit === 'fixed' ? 'fixed price' : `per hour × ${start != null ? fH(c.mins) : '0 hours'}`}</span>
-                </div>
-                <span className="am">{inr(c.svc)}</span>
-              </div>
+              {slots.map((sl, idx) => {
+                const services = servicesFor(sl.room);
+                const svc = services.find((x) => x.id === sl.svcId) ?? services[0];
+                const mins = sl.start != null && sl.end != null ? sl.end - sl.start : 0;
+                const slotAmt = r2(svc?.unit === 'fixed' ? (parseFloat(sl.rate) || 0) : ((parseFloat(sl.rate) || 0) * mins) / 60);
+                return (
+                  <div className="pr" key={sl.id}>
+                    <div>
+                      <b style={{ fontWeight: 500 }}>
+                        {slots.length > 1 ? `Slot ${idx + 1}: ` : ''}{svc?.name}
+                      </b>
+                      <small>
+                        Price list: {inr(svc?.price ?? 0)}{svc?.unit === 'hour' ? ' per hour' : ', fixed'}
+                        {sl.room === 'outdoor' ? '' : ' in ' + ROOMS[sl.room].name}. You can change it for this booking.
+                      </small>
+                    </div>
+                    <div className="rin">
+                      <label htmlFor={`rate-${sl.id}`} className="vh">Studio price</label>
+                      ₹<input id={`rate-${sl.id}`} type="number" min="0" step="1" inputMode="decimal"
+                        value={sl.rate}
+                        onChange={(e) => patchSlot(idx, (cur) => ({ ...cur, rate: e.target.value }))} />
+                      <span>{svc?.unit === 'fixed' ? 'fixed price' : `per hour × ${sl.start != null ? fH(mins) : '0 hours'}`}</span>
+                    </div>
+                    <span className="am">{inr(slotAmt)}</span>
+                  </div>
+                );
+              })}
               <div className="pr"><div>Add-ons</div><div /><span className="am">{inr(c.add)}</span></div>
               <div className="pr"><div>Editing</div><div /><span className="am">{inr(c.ed)}</span></div>
-              {room === 'outdoor' && (
+              {anyOutdoor && (
                 <div className="pr"><div>Travel cost</div><div /><span className="am">{inr(c.tr)}</span></div>
               )}
               <div className="pr tot"><div>Total price</div><div /><span className="am">{inr(c.sub)}</span></div>
@@ -782,9 +944,27 @@ export default function NewBooking({
             <dt>Client</dt><dd>{name.trim() || <span className="opt">—</span>}</dd>
             <dt>Mobile</dt><dd>{mobile.trim() || <span className="opt">—</span>}</dd>
             {email.trim() && <><dt>Email</dt><dd>{email.trim()}</dd></>}
-            <dt>Studio</dt><dd><span className={`rm ${rc(room)}`}>{ROOMS[room].name}</span></dd>
-            <dt>Date</dt><dd>{date ? fD(date) : '—'}</dd>
-            <dt>Time</dt><dd>{start != null && end != null ? `${fT(start)} – ${fTn(end)}` : '—'}</dd>
+            {slots.length > 1 ? (
+              <>
+                <dt>Slots ({slots.length})</dt>
+                <dd>
+                  {slots.map((sl, idx) => (
+                    <div key={sl.id} style={idx > 0 ? { marginTop: 6 } : undefined}>
+                      <span className={`rm ${rc(sl.room)}`}>{ROOMS[sl.room].name}</span>
+                      <div className="hint">
+                        {sl.date ? fDs(sl.date) : '—'} · {sl.start != null && sl.end != null ? `${fT(sl.start)} – ${fTn(sl.end)}` : '—'}
+                      </div>
+                    </div>
+                  ))}
+                </dd>
+              </>
+            ) : (
+              <>
+                <dt>Studio</dt><dd><span className={`rm ${rc(primarySlot.room)}`}>{ROOMS[primarySlot.room].name}</span></dd>
+                <dt>Date</dt><dd>{primarySlot.date ? fD(primarySlot.date) : '—'}</dd>
+                <dt>Time</dt><dd>{primarySlot.start != null && primarySlot.end != null ? `${fT(primarySlot.start)} – ${fTn(primarySlot.end)}` : '—'}</dd>
+              </>
+            )}
           </dl>
           <div className="money" dangerouslySetInnerHTML={{ __html: renderLines(draft, c) }} />
           <div className="pays">

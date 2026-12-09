@@ -77,11 +77,31 @@ export const saveDataDelivery = (id: string, data: DataDelivery | null) =>
 
 export const recordPayment = (
   id: string,
-  payload: { amount: number; method: string; date: string; option?: string },
-) => send(`/bookings/${id}/payments`, 'POST', payload) as Promise<{ booking: Booking; paymentId: string }>;
+  payload: {
+    amount: number;
+    method: string;
+    date: string;
+    option?: string;
+    note?: string;
+    allowOver?: boolean;
+    splits?: { bookingId: string; amount: number }[];
+  },
+) => send(`/bookings/${id}/payments`, 'POST', payload) as Promise<{ booking: Booking; updatedBookings?: Booking[]; paymentId: string }>;
 
-export const verifyPayment = (id: string, pid: string) =>
-  send(`/bookings/${id}/payments/${pid}`, 'PATCH', { action: 'verify' }) as Promise<{ booking: Booking }>;
+export const verifyPayment = (
+  id: string,
+  pid: string,
+  payload?: {
+    amount?: number;
+    method?: string;
+    note?: string;
+    splits?: { bookingId: string; amount: number }[];
+  },
+) =>
+  send(`/bookings/${id}/payments/${pid}`, 'PATCH', {
+    action: 'verify',
+    ...(payload ?? {}),
+  }) as Promise<{ booking: Booking; updatedBookings?: Booking[] }>;
 
 export const removePayment = (id: string, pid: string, reject = false) =>
   send(`/bookings/${id}/payments/${pid}${reject ? '?reject=1' : ''}`, 'DELETE') as Promise<{ booking: Booking }>;
