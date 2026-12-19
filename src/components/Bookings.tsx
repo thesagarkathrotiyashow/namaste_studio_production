@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import ClientDues from './ClientDues';
 import DateButton from './DateButton';
 import Drawer from './Drawer';
 import { addDays, fDs, pad, todayStr } from '@/lib/format';
@@ -42,6 +43,8 @@ export default function Bookings({
   const [showCols, setShowCols] = useState(false);
   const [copyLabel, setCopyLabel] = useState('Copy for Excel');
   const [drawerInit, setDrawerInit] = useState<{ verify?: string | null; rec?: boolean; data?: boolean }>({});
+  // The client whose pending payments are on screen, if any.
+  const [dues, setDues] = useState<{ mobile: string; name: string } | null>(null);
 
   // Which columns the table shows. Remembered in this browser only; it is a
   // view preference, not studio data.
@@ -93,6 +96,12 @@ export default function Bookings({
 
     const shot = t.closest('.shot');
     if (shot) { shot.classList.toggle('big'); return; }
+
+    const client = t.closest('[data-client]') as HTMLElement | null;
+    if (client) {
+      setDues({ mobile: client.dataset.client!, name: client.dataset.clientName ?? '' });
+      return;
+    }
 
     const detail = t.closest('[data-detail]') as HTMLElement | null;
     if (detail) { setDrawerInit({}); setOpenId(detail.dataset.detail!); return; }
@@ -312,6 +321,18 @@ export default function Bookings({
           onEdit={onEdit}
           openClientPage={openClientPage}
           notify={notify}
+          onShowDues={(mobile, name) => setDues({ mobile, name })}
+        />
+      )}
+
+      {dues && (
+        <ClientDues
+          mobile={dues.mobile}
+          name={dues.name}
+          allBookings={bookings}
+          settings={S}
+          onOpenBooking={(id) => { setDues(null); setDrawerInit({}); setOpenId(id); }}
+          onClose={() => setDues(null)}
         />
       )}
     </section>

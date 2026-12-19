@@ -48,7 +48,10 @@ export function publicView(S: Settings, b: Booking): PublicView {
       room: b.room, svcName: b.svcName, date: b.date, start: b.start, end: b.end,
       rate: b.rate, unit: b.unit, sessions: b.sessions, items: b.items, travel: b.travel,
       discType: b.discType, discVal: b.discVal, gst: b.gst,
-      fullDisc: b.fullDisc, promo: b.promo ?? null,
+      // The effective discount, so this can never contradict `amounts` below
+      // when staff have waived it. TDS fields are deliberately absent from this
+      // whole view: nothing about a client's own deduction is sent back to them.
+      fullDisc: b.fullDiscWaived ? null : b.fullDisc, promo: b.promo ?? null,
       status: b.status, option: b.option,
       rejected: Boolean(b.rejected), dataShared: b.dataShared ?? null,
     },

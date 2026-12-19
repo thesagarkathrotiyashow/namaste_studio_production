@@ -95,7 +95,9 @@ export function calc(b: Priceable): Calc {
   const net = r2(after - promo);
   const gst = b.gst ? r2(net * 0.18) : 0;
   const total = r2(net + gst);
-  const fd = b.fullDisc;
+  // Staff can waive the full-payment discount per booking. The stored value is
+  // left alone so putting it back restores the original amount.
+  const fd = b.fullDiscWaived ? null : b.fullDisc;
   const off = fd
     ? Math.min(total, fd.type === 'pct' ? r2((total * Math.min(100, fd.value)) / 100) : fd.value)
     : 0;
@@ -105,15 +107,66 @@ export function calc(b: Priceable): Calc {
 export const pays = (b: Booking): Payment[] => b.payments || (b.payments = []);
 export const vPays = (b: Booking) => pays(b).filter((p) => p.verified);
 export const uPays = (b: Booking) => pays(b).filter((p) => !p.verified);
+/* ---- what was received, and where it went ----
+
+   A client may deduct tax at source. When they do, `amount` on the payment is
+   the GROSS the booking is credited with and `tdsAmount` is what they held
+   back, so three figures have to stay in step:
+
+       collected()   gross   - what the booking is credited with, so it settles
+       tdsHeld()     TDS     - held back by the client, recoverable later
+       netReceived() net     - what actually reached the accounts
+
+   and always  collected = netReceived + tdsHeld.
+
+   `byAcct` reports the NET, because an account total is meant to match what the
+   bank statement shows. Payments with no TDS are unaffected: tdsAmount is null,
+   so net equals gross exactly as before. */
+
+/** The gross credited to the booking. This is what clears the balance. */
 export const collected = (b: Booking) => r2(vPays(b).reduce((s, p) => s + p.amount, 0));
+/** Tax the clients held back on verified payments. Recoverable, not lost. */
+export const tdsHeld = (b: Booking) => r2(vPays(b).reduce((s, p) => s + (p.tdsAmount ?? 0), 0));
+/** What actually landed in the accounts. */
+export const netReceived = (b: Booking) => r2(collected(b) - tdsHeld(b));
+/** Net of TDS, so this reconciles with the bank. */
 export const byAcct = (b: Booking, a: Acct) =>
-  r2(vPays(b).filter((p) => p.method === a).reduce((s, p) => s + p.amount, 0));
+  r2(vPays(b).filter((p) => p.method === a).reduce((s, p) => s + p.amount - (p.tdsAmount ?? 0), 0));
 
 /** What the client owes in total, given the option they chose. */
 export const due = (b: Booking, c: Calc) => (b.option === 'full' ? c.full : c.total);
 /** A booking is confirmed once at least one payment is verified. */
 export const confirmed = (b: Booking) => b.status !== 'cancelled' && vPays(b).length > 0;
 export const balance = (b: Booking, c: Calc) => (confirmed(b) ? Math.max(0, r2(due(b, c) - collected(b))) : 0);
+
+/** One client's mobile, as a bare 10-digit number, so "+91 98xxx" and "98xxx"
+    are recognised as the same person. */
+export const normMob = (m: string) => {
+  const d = m.replace(/\D/g, '');
+  return d.length === 12 && d.startsWith('91') ? d.slice(2) : d;
+};
+
+/** Every active booking of one client that still owes money, newest first.
+    `exceptId` leaves out the booking you are already looking at.
+
+    This is the single source for both the split-payment box in the drawer and
+    the client's pending-payments panel, so the two can never disagree. */
+export const clientDues = (
+  all: Booking[],
+  mobile: string,
+  exceptId?: string | null,
+): { booking: Booking; dueAmt: number }[] => {
+  const mob = normMob(mobile);
+  return all
+    .filter((x) => x.id !== exceptId && x.status !== 'cancelled' && normMob(x.mobile) === mob)
+    .map((x) => {
+      const xc = calc(x);
+      const xDue = confirmed(x) ? balance(x, xc) : due(x, xc);
+      return { booking: x, dueAmt: r2(xDue) };
+    })
+    .filter((x) => x.dueAmt > 0)
+    .sort((p, q) => q.booking.date.localeCompare(p.booking.date));
+};
 
 export const money0 = (p: number) => (p ? inr(p) : 'Included');
 export const itemLabel = (i: Item) =>

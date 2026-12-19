@@ -30,6 +30,13 @@ export type Payment = {
   shotId?: string | null;
   groupId?: string | null;
   note?: string | null;
+  /** Tax the client deducted at source. `amount` above is the gross the booking
+      is credited with, so the money that reached the account is
+      `amount - tdsAmount`. Staff-side only: never sent to a client. */
+  tdsPct?: number | null;
+  tdsAmount?: number | null;
+  /** Which slab it was deducted under, e.g. "194J-prof". See lib/tds.ts. */
+  tdsSection?: string | null;
 };
 
 export type BookingSession = {
@@ -73,6 +80,9 @@ export type Booking = {
   gst: boolean;
   /** Full-payment discount frozen onto the booking when it was created. */
   fullDisc: { type: DiscType; value: number } | null;
+  /** Staff turned that discount off for this booking. `fullDisc` is kept as it
+      was, so putting it back restores the original amount. */
+  fullDiscWaived?: boolean;
   promo?: Promo | null;
   status: BookingStatus;
   option: PayOption;
@@ -99,6 +109,7 @@ export type Priceable = {
   discVal: number;
   gst: boolean;
   fullDisc: { type: DiscType; value: number } | null;
+  fullDiscWaived?: boolean;
   promo?: Promo | null;
   svcName?: string;
 };

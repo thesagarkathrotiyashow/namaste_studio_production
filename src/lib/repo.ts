@@ -48,12 +48,14 @@ type BookingRow = {
   full_disc: Booking['fullDisc']; promo: Promo | null; status: Booking['status'];
   option: Booking['option']; rejected: boolean; data_delivery: DataDelivery | null;
   sessions?: BookingSession[] | null;
+  full_disc_waived?: boolean | null;
 };
 
 type PaymentRow = {
   id: string; booking_id: string; amount: number; method: Payment['method']; by_who: Payment['by'];
   verified: boolean; at: string | number; verified_at: string | number | null;
   shot_url: string | null; shot_id: string | null; group_id?: string | null; note?: string | null;
+  tds_pct?: number | null; tds_amount?: number | null; tds_section?: string | null;
 };
 
 const toPayment = (r: PaymentRow): Payment => ({
@@ -68,6 +70,9 @@ const toPayment = (r: PaymentRow): Payment => ({
   shotId: r.shot_id,
   groupId: r.group_id ?? null,
   note: r.note ?? null,
+  tdsPct: r.tds_pct == null ? null : Number(r.tds_pct),
+  tdsAmount: r.tds_amount == null ? null : Number(r.tds_amount),
+  tdsSection: r.tds_section ?? null,
 });
 
 const toBooking = (r: BookingRow, payments: Payment[]): Booking => ({
@@ -92,6 +97,7 @@ const toBooking = (r: BookingRow, payments: Payment[]): Booking => ({
   discVal: Number(r.disc_val),
   gst: r.gst,
   fullDisc: r.full_disc ?? null,
+  fullDiscWaived: r.full_disc_waived === true,
   promo: r.promo ?? null,
   status: r.status,
   option: r.option ?? null,
@@ -104,7 +110,8 @@ const toBooking = (r: BookingRow, payments: Payment[]): Booking => ({
 export async function listBookings(): Promise<Booking[]> {
   const [brows, prows] = (await Promise.all([
     sql()`select id, link, "at", name, mobile, email, room, svc_id, svc_name, rate, unit, "date",
-                 start_min, end_min, sessions, items, travel, disc_type, disc_val, gst, full_disc, promo,
+                 start_min, end_min, sessions, items, travel, disc_type, disc_val, gst, full_disc,
+                 full_disc_waived, promo,
                  status, "option", rejected, data_delivery
           from bookings order by "date" desc, start_min desc`,
     sql()`select * from payments`,
@@ -121,7 +128,8 @@ export async function listBookings(): Promise<Booking[]> {
 
 export async function getBooking(id: string): Promise<Booking | null> {
   const brows = (await sql()`select id, link, "at", name, mobile, email, room, svc_id, svc_name, rate, unit, "date",
-                                    start_min, end_min, sessions, items, travel, disc_type, disc_val, gst, full_disc, promo,
+                                    start_min, end_min, sessions, items, travel, disc_type, disc_val, gst, full_disc,
+                                    full_disc_waived, promo,
                                     status, "option", rejected, data_delivery
                              from bookings where id = ${id}`) as BookingRow[];
   if (!brows.length) return null;
@@ -132,7 +140,8 @@ export async function getBooking(id: string): Promise<Booking | null> {
 /** Looks a booking up by the secret link a client was sent. */
 export async function getBookingByLink(link: string): Promise<Booking | null> {
   const brows = (await sql()`select id, link, "at", name, mobile, email, room, svc_id, svc_name, rate, unit, "date",
-                                    start_min, end_min, sessions, items, travel, disc_type, disc_val, gst, full_disc, promo,
+                                    start_min, end_min, sessions, items, travel, disc_type, disc_val, gst, full_disc,
+                                    full_disc_waived, promo,
                                     status, "option", rejected, data_delivery
                              from bookings where link = ${link}`) as BookingRow[];
   if (!brows.length) return null;
@@ -255,6 +264,12 @@ export async function setBookingPromo(id: string, promo: Promo | null): Promise<
               updated_at = ${Date.now()} where id = ${id}`;
 }
 
+/** Turn the full-payment discount off (or back on) for one booking. `full_disc`
+    itself is left alone, so the original amount survives both flips. */
+export async function setFullDiscWaived(id: string, waived: boolean): Promise<void> {
+  await sql()`update bookings set full_disc_waived = ${waived}, updated_at = ${Date.now()} where id = ${id}`;
+}
+
 export async function setRejected(id: string, rejected: boolean): Promise<void> {
   await sql()`update bookings set rejected = ${rejected}, updated_at = ${Date.now()} where id = ${id}`;
 }
@@ -271,10 +286,12 @@ export async function deleteBooking(id: string): Promise<void> {
 /* ---------- payments ---------- */
 
 export async function addPayment(bookingId: string, p: Payment, adminId: string | null): Promise<void> {
-  await sql()`insert into payments (id, booking_id, amount, method, by_who, verified, "at", verified_at, verified_by, shot_url, shot_id, group_id, note)
+  await sql()`insert into payments (id, booking_id, amount, method, by_who, verified, "at", verified_at, verified_by, shot_url, shot_id, group_id, note,
+                                   tds_pct, tds_amount, tds_section)
               values (${p.id}, ${bookingId}, ${p.amount}, ${p.method}, ${p.by}, ${p.verified}, ${p.at},
                       ${p.verified ? p.at : null}, ${p.verified ? adminId : null}, ${p.shot ?? null}, ${p.shotId ?? null},
-                      ${p.groupId ?? null}, ${p.note ?? null})`;
+                      ${p.groupId ?? null}, ${p.note ?? null},
+                      ${p.tdsPct ?? null}, ${p.tdsAmount ?? null}, ${p.tdsSection ?? null})`;
 }
 
 export async function getPayment(bookingId: string, paymentId: string): Promise<Payment | null> {
@@ -286,9 +303,17 @@ export async function verifyPayment(
   bookingId: string,
   paymentId: string,
   adminId: string,
-  patch?: { amount?: number; method?: Payment['method']; note?: string | null; groupId?: string | null },
+  patch?: {
+    amount?: number; method?: Payment['method']; note?: string | null; groupId?: string | null;
+    tdsPct?: number | null; tdsAmount?: number | null; tdsSection?: string | null;
+  },
 ): Promise<void> {
-  if (patch && (patch.amount !== undefined || patch.method !== undefined || patch.note !== undefined || patch.groupId !== undefined)) {
+  const touches = patch && (
+    patch.amount !== undefined || patch.method !== undefined || patch.note !== undefined ||
+    patch.groupId !== undefined || patch.tdsPct !== undefined || patch.tdsAmount !== undefined ||
+    patch.tdsSection !== undefined
+  );
+  if (patch && touches) {
     await sql()`update payments set
                   verified = true,
                   verified_at = ${Date.now()},
@@ -296,7 +321,10 @@ export async function verifyPayment(
                   amount = coalesce(${patch.amount ?? null}, amount),
                   method = coalesce(${patch.method ?? null}, method),
                   note = coalesce(${patch.note ?? null}, note),
-                  group_id = coalesce(${patch.groupId ?? null}, group_id)
+                  group_id = coalesce(${patch.groupId ?? null}, group_id),
+                  tds_pct = coalesce(${patch.tdsPct ?? null}, tds_pct),
+                  tds_amount = coalesce(${patch.tdsAmount ?? null}, tds_amount),
+                  tds_section = coalesce(${patch.tdsSection ?? null}, tds_section)
                 where id = ${paymentId} and booking_id = ${bookingId}`;
     return;
   }

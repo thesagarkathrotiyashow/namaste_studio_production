@@ -8,7 +8,8 @@ import {
 } from './format';
 import {
   ACCT, balance, bookingSessions, byAcct, calc, collected, confirmed, due, hrsOf, isFree, itemLabel,
-  money0, occupied, onDay, pays, sessionOnDay, sortedBookings, stKey, stText, uPays, type Calc, type SlotWindow,
+  money0, occupied, onDay, pays, sessionOnDay, sortedBookings, stKey, stText, tdsHeld, uPays,
+  type Calc, type SlotWindow,
 } from './money';
 import { waBalLink, waLink } from './wa';
 import type { Booking, Priceable, Room, Settings } from './types';
@@ -194,6 +195,7 @@ export const COLS: Col[] = [
   ['payopt', 'Payment option', (b) => (b.option === 'full' ? 'Full' : b.option === 'half' ? 'Half' : '')],
   ['payable', 'Payable amount', (b, c) => inr(due(b, c)), 'num'],
   ['paid', 'Paid', (b) => amt0(collected(b)), 'num'],
+  ['tds', 'TDS deducted', (b) => amt0(tdsHeld(b)), 'num'],
   ['upsure', 'Received in Upsure', (b) => amt0(byAcct(b, 'upsure')), 'num'],
   ['akash', 'Received in Akash', (b) => amt0(byAcct(b, 'akash')), 'num'],
   ['cash', 'Received in cash', (b) => amt0(byAcct(b, 'cash')), 'num'],
@@ -255,6 +257,12 @@ export function renderTable(S: Settings, L: Booking[], vis: Set<string>): string
           const v = col[2](b, c);
           let h = esc(v);
           if (k === 'id') h = `<button type="button" class="idb" data-detail="${esc(b.id)}">${esc(b.id)}</button>`;
+          // The name opens everything this client still owes, across bookings.
+          // Only the cell is made clickable: COLS keeps returning plain text, so
+          // "Copy for Excel" is unaffected.
+          if (k === 'name') {
+            h = `<button type="button" class="linkb nameb" data-client="${esc(b.mobile)}" data-client-name="${esc(b.name)}" title="Pending payments for ${esc(b.name)}">${esc(v)}</button>`;
+          }
           if (k === 'studio') h = bookingSessions(b).map((s) => `<span class="rm ${rc(s.room)}">${esc(ROOMS[s.room].s)}</span>`).join(' ');
           if (k === 'status') h = stPill(b);
           if (k === 'shot') {
@@ -353,13 +361,14 @@ export function renderDay(S: Settings, all: Booking[], L: Booking[], day: string
 
 export function renderStats(L: Booking[]): string {
   const live = L.filter((b) => b.status !== 'cancelled');
-  let cg = 0, cn = 0, dg = 0, dn = 0;
+  let cg = 0, cn = 0, dg = 0, dn = 0, tg = 0, tn = 0;
   const ac = { upsure: 0, akash: 0, cash: 0 };
   for (const b of live) {
     const c = calc(b);
     const col = collected(b);
     const bal = balance(b, c);
-    if (b.gst) { cg += col; dg += bal; } else { cn += col; dn += bal; }
+    const tds = tdsHeld(b);
+    if (b.gst) { cg += col; dg += bal; tg += tds; } else { cn += col; dn += bal; tn += tds; }
     ac.upsure += byAcct(b, 'upsure');
     ac.akash += byAcct(b, 'akash');
     ac.cash += byAcct(b, 'cash');
@@ -370,9 +379,14 @@ export function renderStats(L: Booking[]): string {
   return `<div class="counts c4"><div><b>${live.length}</b><small>Bookings</small></div><div class="w"><b>${ks.filter((k) => k === 'sent').length}</b><small>Awaiting payment</small></div><div class="ck"><b>${ks.filter((k) => k === 'check').length}</b><small>To verify</small></div><div><b>${live.filter(confirmed).length}</b><small>Confirmed</small></div></div>
   <div class="mtx" role="table" aria-label="Money in this period"><span class="h" role="columnheader"></span><span class="h" role="columnheader">With GST</span><span class="h" role="columnheader">Without GST</span><span class="h" role="columnheader">Total</span>
     <span class="r" role="rowheader">Collected</span><span class="v">${v(cg)}</span><span class="v">${v(cn)}</span><span class="v t">${v(cg + cn)}</span>
-    <span class="r" role="rowheader">Balance due</span><span class="v due">${v(dg)}</span><span class="v due">${v(dn)}</span><span class="v t">${v(dg + dn)}</span>
+    <span class="r" role="rowheader">Balance due</span><span class="v due">${v(dg)}</span><span class="v due">${v(dn)}</span><span class="v t">${v(dg + dn)}</span>${
+      tg + tn
+        ? `
+    <span class="r" role="rowheader" title="Held back by clients and recoverable when the TDS is settled. Collected above is the gross; the account totals below are net of this.">TDS receivable</span><span class="v">${v(tg)}</span><span class="v">${v(tn)}</span><span class="v t">${v(tg + tn)}</span>`
+        : ''
+    }
     <span class="r ts" role="rowheader">Total sales</span><span class="v ts">${v(cg + dg)}</span><span class="v ts">${v(cn + dn)}</span><span class="v ts">${v(cg + dg + cn + dn)}</span></div>
-  <div class="accts"><span class="al">Collected by account</span>${(Object.keys(ac) as (keyof typeof ac)[])
+  <div class="accts"><span class="al">${tg + tn ? 'In accounts, net of TDS' : 'Collected by account'}</span>${(Object.keys(ac) as (keyof typeof ac)[])
     .map(
       (k) =>
         `<span class="ac-${k}"><small>${k === 'cash' ? 'Cash' : `Received in ${ACCT[k].replace(' account', '')}`}</small><b>${v(ac[k])}</b></span>`,

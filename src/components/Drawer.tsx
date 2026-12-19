@@ -4,9 +4,11 @@ import { useEffect, useMemo, useState } from 'react';
 import DateButton from './DateButton';
 import { fD, fDs, fH, fT, fTn, inr, pdt, r2, ROOMS, rc, todayStr } from '@/lib/format';
 import {
-  ACCT, balance, bookingSessions, byAcct, calc, collected, confirmed, due, pays, stKey,
+  ACCT, balance, bookingSessions, byAcct, calc, clientDues, collected, confirmed, due, netReceived, pays, stKey,
+  tdsHeld,
 } from '@/lib/money';
 import { PEN_ICON, renderLines, shotOk, stPill } from '@/lib/render';
+import { TDS_SLABS, tdsSectionText, tdsSlab } from '@/lib/tds';
 import { waBalLink, waBalMsg, waConfirmLink, waConfirmMsg, waLink, waMsg } from '@/lib/wa';
 import * as api from '@/lib/client';
 import type { Acct, Booking, Settings } from '@/lib/types';
@@ -23,6 +25,8 @@ type Props = {
   onEdit: (id: string) => void;
   openClientPage: (id: string) => void;
   notify: (text: string, bad?: boolean) => void;
+  /** Opens the panel with everything this client owes, across their bookings. */
+  onShowDues?: (mobile: string, name: string) => void;
 };
 
 /** Two-tap confirmation, as in the preview: the button asks once first. */
@@ -36,13 +40,112 @@ function useArm() {
   return [armed, setArmed] as const;
 }
 
-const normMob = (m: string) => {
-  const d = m.replace(/\D/g, '');
-  return d.length === 12 && d.startsWith('91') ? d.slice(2) : d;
-};
+/* ---- tax the client deducted at source ----
+
+   The amount above stays the GROSS the booking is credited with, so a
+   fully-deducted payment still closes it. What the client held back is carried
+   here and comes off the account total instead, which is why the readout spells
+   out all three figures before anything is saved.
+
+   Staff-side only: none of this is ever sent to a client. */
+
+export type TdsForm = { section: string; pct: string; amt: string };
+export const EMPTY_TDS: TdsForm = { section: '', pct: '', amt: '' };
+
+function TdsBox({
+  gross, acct, value, onChange, idp, settles,
+}: {
+  gross: number;
+  acct: Acct;
+  value: TdsForm;
+  onChange: (v: TdsForm) => void;
+  idp: string;
+  settles: boolean;
+}) {
+  const amt = r2(parseFloat(value.amt) || 0);
+  const net = r2(gross - amt);
+  const bad = value.section !== '' && amt > 0 && amt >= gross;
+
+  const pickSection = (code: string) => {
+    if (!code) { onChange(EMPTY_TDS); return; }
+    const slab = tdsSlab(code);
+    const pct = slab?.pct ?? null;
+    onChange({
+      section: code,
+      pct: pct === null ? value.pct : String(pct),
+      // Derive the amount from the slab; staff can still type over it.
+      amt: pct === null || !(gross > 0) ? value.amt : String(r2((gross * pct) / 100)),
+    });
+  };
+
+  const typePct = (p: string) => {
+    const n = parseFloat(p);
+    onChange({
+      ...value,
+      pct: p,
+      amt: Number.isFinite(n) && gross > 0 ? String(r2((gross * n) / 100)) : value.amt,
+    });
+  };
+
+  return (
+    <div className="tdsbox">
+      <label htmlFor={`${idp}-tsec`}>TDS deducted by the client <span className="opt">(optional)</span></label>
+      <select
+        id={`${idp}-tsec`} value={value.section}
+        onChange={(e) => pickSection(e.target.value)}
+      >
+        <option value="">No TDS deducted</option>
+        {TDS_SLABS.map((s) => (
+          <option key={s.code} value={s.code}>
+            {s.pct === null ? s.label : `${s.label} — ${s.pct}% (${s.section})`}
+          </option>
+        ))}
+      </select>
+
+      {value.section !== '' && (
+        <>
+          <div className="tdsrow">
+            <label>
+              <span>Percentage</span>
+              <input
+                type="number" min="0" max="100" step="0.01" inputMode="decimal"
+                value={value.pct} onChange={(e) => typePct(e.target.value)}
+              />
+            </label>
+            <label>
+              <span>TDS amount</span>
+              <input
+                type="number" min="0" step="0.01" inputMode="decimal"
+                value={value.amt} onChange={(e) => onChange({ ...value, amt: e.target.value })}
+              />
+            </label>
+          </div>
+          <p className="hint">
+            The percentage fills the amount in. Type over it when the client deducted on the
+            value before GST — whatever is in the amount box is what gets recorded.
+          </p>
+          {bad ? (
+            <span className="err">The TDS cannot be the whole payment. Enter less than {inr(gross)}.</span>
+          ) : amt > 0 ? (
+            <div className="tdscalc">
+              <div><small>Client transfers</small><b>{inr(net)}</b></div>
+              <div><small>Held as TDS ({tdsSectionText(value.section)})</small><b>{inr(amt)}</b></div>
+              <div><small>Booking credited</small><b>{inr(gross)}</b></div>
+              <p className="hint">
+                {inr(net)} lands in {ACCT[acct]}; {inr(amt)} is recoverable when the TDS is settled.
+                {settles ? ' This settles the booking in full.' : ''}
+              </p>
+            </div>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+}
 
 export default function Drawer({
   booking: b, allBookings, settings: S, canDelete, initial, onClose, onChanged, onDeleted, onEdit, openClientPage, notify,
+  onShowDues,
 }: Props) {
   const today = todayStr();
   const c = calc(b);
@@ -57,18 +160,16 @@ export default function Drawer({
   const [busy, setBusy] = useState(false);
   const [armed, setArmed] = useArm();
 
-  // Other active bookings of this same client with a balance due (for combined/split payments).
-  const dueSiblings = useMemo(() => {
-    const mob = normMob(b.mobile);
-    return allBookings
-      .filter((x) => x.id !== b.id && x.status !== 'cancelled' && normMob(x.mobile) === mob)
-      .map((x) => {
-        const xc = calc(x);
-        const xDue = confirmed(x) ? balance(x, xc) : due(x, xc);
-        return { booking: x, dueAmt: r2(xDue) };
-      })
-      .filter((x) => x.dueAmt > 0);
-  }, [allBookings, b.id, b.mobile]);
+  // Other active bookings of this same client with a balance due (for
+  // combined/split payments). Shared with the client's pending-payments panel.
+  const dueSiblings = useMemo(
+    () => clientDues(allBookings, b.mobile, b.id),
+    [allBookings, b.id, b.mobile],
+  );
+  // The same list including this booking, so the button's count and total are
+  // exactly what the panel will show.
+  const allDues = useMemo(() => clientDues(allBookings, b.mobile), [allBookings, b.mobile]);
+  const allDuesTotal = useMemo(() => r2(allDues.reduce((s, x) => s + x.dueAmt, 0)), [allDues]);
 
   // Verify-payment customization state
   const vp = verifyId ? pays(b).find((p) => p.id === verifyId && !p.verified) : null;
@@ -76,6 +177,7 @@ export default function Drawer({
   const [vMethod, setVMethod] = useState<Acct>('upsure');
   const [vNote, setVNote] = useState('');
   const [vSplits, setVSplits] = useState<Record<string, { on: boolean; amt: string }>>({});
+  const [vTds, setVTds] = useState<TdsForm>(EMPTY_TDS);
   const [vErr, setVErr] = useState('');
 
   useEffect(() => {
@@ -84,6 +186,11 @@ export default function Drawer({
       setVMethod(vp.method);
       setVNote(vp.note ?? '');
       setVSplits({});
+      setVTds(
+        vp.tdsAmount
+          ? { section: vp.tdsSection ?? 'custom', pct: String(vp.tdsPct ?? ''), amt: String(vp.tdsAmount) }
+          : EMPTY_TDS,
+      );
       setVErr('');
     }
   }, [vp?.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -97,6 +204,7 @@ export default function Drawer({
   const [recNote, setRecNote] = useState('');
   const [recAllowOver, setRecAllowOver] = useState(false);
   const [recSplits, setRecSplits] = useState<Record<string, { on: boolean; amt: string }>>({});
+  const [recTds, setRecTds] = useState<TdsForm>(EMPTY_TDS);
   const [recErr, setRecErr] = useState('');
 
   // Data-delivery form
@@ -131,13 +239,39 @@ export default function Drawer({
     }
   }
 
+  /** Take the full-payment discount off this booking, or put it back. */
+  async function toggleFullDisc() {
+    const next = !b.fullDiscWaived;
+    await run(
+      () => api.setFullDisc(b.id, next),
+      (nb) => setNote({
+        text: next
+          ? 'Full-payment discount waived. The client page and WhatsApp now show the full amount.'
+          : `Full-payment discount restored: ${inr(calc(nb).off)} off when they pay in full.`,
+      }),
+    );
+  }
+
+  /** The TDS fields for a payload, or nothing when no cut was entered. */
+  const tdsFields = (t: TdsForm) => {
+    if (!t.section) return {};
+    const amt = r2(parseFloat(t.amt) || 0);
+    if (!(amt > 0)) return {};
+    const pct = parseFloat(t.pct);
+    return {
+      tdsSection: t.section,
+      tdsAmount: amt,
+      ...(Number.isFinite(pct) ? { tdsPct: pct } : {}),
+    };
+  };
+
   const buildVerifyPayload = () => {
     const amount = r2(parseFloat(vAmt));
     const splits = Object.entries(vSplits)
       .filter(([, s]) => s.on)
       .map(([bookingId, s]) => ({ bookingId, amount: r2(parseFloat(s.amt)) }))
       .filter((s) => s.amount > 0);
-    return { amount, method: vMethod, note: vNote.trim() || undefined, splits };
+    return { amount, method: vMethod, note: vNote.trim() || undefined, splits, ...tdsFields(vTds) };
   };
 
   async function verify(pid: string, withMessage: boolean) {
@@ -190,17 +324,22 @@ export default function Drawer({
         note: recNote.trim() || undefined,
         allowOver: recAllowOver || undefined,
         splits: splits.length ? splits : undefined,
+        ...tdsFields(recTds),
       });
       onChanged(res.updatedBookings?.length ? res.updatedBookings : res.booking);
       setShowRec(false);
       setRecNote('');
       setRecSplits({});
       setRecAllowOver(false);
+      const cut = r2(parseFloat(recTds.amt) || 0);
+      setRecTds(EMPTY_TDS);
       const totalGot = r2(amount + splits.reduce((s, x) => s + x.amount, 0));
       setNote({
         text: splits.length
           ? `${inr(totalGot)} recorded across ${splits.length + 1} bookings in ${ACCT[recMethod].toLowerCase()}.`
-          : `${inr(amount)} recorded as received in ${ACCT[recMethod].toLowerCase()}.`,
+          : recTds.section && cut > 0
+            ? `${inr(amount)} credited to the booking. ${inr(r2(amount - cut))} in ${ACCT[recMethod].toLowerCase()}, ${inr(cut)} held as TDS.`
+            : `${inr(amount)} recorded as received in ${ACCT[recMethod].toLowerCase()}.`,
         link: waConfirmLink(S, res.booking, res.paymentId),
         msg: waConfirmMsg(S, res.booking, res.paymentId),
       });
@@ -324,6 +463,12 @@ export default function Drawer({
                 value={vNote} onChange={(e) => setVNote(e.target.value)} />
             </div>
 
+            <TdsBox
+              idp="v" gross={r2(parseFloat(vAmt) || 0)} acct={vMethod}
+              value={vTds} onChange={setVTds}
+              settles={r2(parseFloat(vAmt) || 0) >= r2(due(b, c) - collected(b))}
+            />
+
             {dueSiblings.length > 0 && (
               <div className="splitbox">
                 <b style={{ fontSize: 14 }}>Also settle {b.name}&apos;s other unpaid booking(s) from this transfer</b>
@@ -436,6 +581,14 @@ export default function Drawer({
             <dt>Mobile</dt><dd>{b.mobile}</dd>
             <dt>Email</dt><dd>{b.email || '—'}</dd>
           </dl>
+          {onShowDues && dueSiblings.length > 0 && (
+            <div className="acts" style={{ marginTop: 10 }}>
+              <button type="button" className="btn ghost sm" onClick={() => onShowDues(b.mobile, b.name)}>
+                Pending payments ({allDues.length}) · {inr(allDuesTotal)}
+              </button>
+              <span className="hint">Across this client&apos;s other bookings too.</span>
+            </div>
+          )}
         </div>
 
         <div className="dw-s">
@@ -479,6 +632,30 @@ export default function Drawer({
             <dt>UPI for this booking</dt>
             <dd>{(b.gst ? S.upi1 : S.upi0) || '—'} ({b.gst ? 'with' : 'without'} GST)</dd>
           </dl>
+
+          {b.fullDisc && (
+            <div className="fdsw">
+              <div>
+                <b>Full-payment discount</b>
+                <div className="hint">
+                  {b.fullDiscWaived
+                    ? `Waived. Paying in full costs ${inr(c.full)}, the same as the total.`
+                    : `${inr(c.off)} off when they pay in full, so ${inr(c.full)} instead of ${inr(c.total)}.`}
+                </div>
+              </div>
+              <button
+                type="button"
+                className={`sw${b.fullDiscWaived ? '' : ' on'}`}
+                role="switch"
+                aria-checked={!b.fullDiscWaived}
+                aria-label="Full-payment discount"
+                disabled={busy}
+                onClick={toggleFullDisc}
+              >
+                <span />
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="dw-s">
@@ -493,9 +670,16 @@ export default function Drawer({
                   <div>
                     <b>{inr(p.amount)}</b> · {ACCT[p.method]}
                     {p.groupId && <span className="tag">Combined</span>}
+                    {p.tdsAmount ? <span className="tag">TDS {p.tdsPct}%</span> : null}
                     <div className="hint">
                       {pdt(p.at)} · {p.by === 'admin' ? 'Entered by studio' : 'Sent by client'}
                     </div>
+                    {p.tdsAmount ? (
+                      <div className="hint">
+                        gross {inr(p.amount)} · TDS {inr(p.tdsAmount)} ({tdsSectionText(p.tdsSection)}) ·{' '}
+                        net {inr(r2(p.amount - p.tdsAmount))}
+                      </div>
+                    ) : null}
                     {p.note && <div className="hint">{p.note}</div>}
                     <span className={`pill ${p.verified ? 'p-ok' : 'p-chk'}`}>
                       {p.verified ? 'Verified' : 'Waiting for verification'}
@@ -529,7 +713,13 @@ export default function Drawer({
           )}
 
           <dl className="dl det">
-            <dt>Received (verified)</dt><dd><b>{inr(collected(b))}</b></dd>
+            <dt>Received (credited to booking)</dt><dd><b>{inr(collected(b))}</b></dd>
+            {tdsHeld(b) ? (
+              <>
+                <dt>TDS deducted (recoverable)</dt><dd>−{inr(tdsHeld(b))}</dd>
+                <dt>Net in accounts</dt><dd><b>{inr(netReceived(b))}</b></dd>
+              </>
+            ) : null}
             {(Object.keys(ACCT) as Acct[]).map((a) =>
               byAcct(b, a) ? (
                 <div key={a} style={{ display: 'contents' }}>
@@ -540,6 +730,13 @@ export default function Drawer({
             )}
             <dt>Balance due</dt><dd>{inr(bal)}</dd>
           </dl>
+          {tdsHeld(b) > 0 && (
+            <p className="hint">
+              The booking is credited with the gross, so it settles in full. The accounts show
+              {' '}{inr(netReceived(b))} because {inr(tdsHeld(b))} was held back as TDS — recover it
+              when the TDS is settled.
+            </p>
+          )}
 
           {showRec ? (
             <div className="recf">
@@ -582,6 +779,12 @@ export default function Drawer({
                 <input id="r-note" placeholder="e.g. Combined ₹5,500 transfer for Aura + Void"
                   value={recNote} onChange={(e) => setRecNote(e.target.value)} />
               </div>
+
+              <TdsBox
+                idp="r" gross={r2(parseFloat(recAmt) || 0)} acct={recMethod}
+                value={recTds} onChange={setRecTds}
+                settles={r2(parseFloat(recAmt) || 0) >= r2(confirmed(b) ? bal : due(b, c))}
+              />
 
               {dueSiblings.length > 0 && (
                 <div className="splitbox">

@@ -82,6 +82,35 @@ export function waBalMsg(S: Settings, b: Booking, bal: number) {
   ].join('\n');
 }
 
+/** Everything one client still owes, across all of their bookings, each with
+    its own payment link. Sent from the client's pending-payments panel. */
+export function waDuesMsg(S: Settings, rows: { booking: Booking; dueAmt: number }[], name: string) {
+  const total = r2(rows.reduce((s, x) => s + x.dueAmt, 0));
+  const L = [
+    `Namaste ${name},`, '',
+    rows.length === 1
+      ? 'Here is the pending amount on your booking:'
+      : `Here are the pending amounts on your ${rows.length} bookings:`,
+    '',
+  ];
+  rows.forEach(({ booking: b, dueAmt }, i) => {
+    L.push(
+      `*${i + 1}. Booking ${b.id}*`,
+      ...slotLines(b),
+      `*Pending:* ${inr(dueAmt)}`,
+      `Pay here: ${bookingLink(b.link)}`,
+      '',
+    );
+  });
+  if (rows.length > 1) L.push(`*Total pending:* ${inr(total)}`, '');
+  L.push(
+    "Once paid, upload the screenshot on the same page and we'll confirm it.", '',
+    `Team ${S.studio}`,
+    `Phone: ${S.phone}`,
+  );
+  return L.join('\n');
+}
+
 /** Confirmation after a payment is verified. pid is the payment being verified now. */
 export function waConfirmMsg(S: Settings, b: Booking, pid: string) {
   const c = calc(b);
@@ -116,4 +145,6 @@ const wa = (mobile: string, text: string) =>
   `https://api.whatsapp.com/send?phone=91${mobile}&text=${encodeURIComponent(text)}`;
 export const waLink = (S: Settings, b: Booking) => wa(b.mobile, waMsg(S, b));
 export const waBalLink = (S: Settings, b: Booking, bal: number) => wa(b.mobile, waBalMsg(S, b, bal));
+export const waDuesLink = (S: Settings, rows: { booking: Booking; dueAmt: number }[], mobile: string, name: string) =>
+  wa(mobile, waDuesMsg(S, rows, name));
 export const waConfirmLink = (S: Settings, b: Booking, pid: string) => wa(b.mobile, waConfirmMsg(S, b, pid));

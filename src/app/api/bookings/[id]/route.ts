@@ -2,9 +2,12 @@ import { bad, body, fail, ok } from '@/lib/api';
 import { requireAdmin, requireSuperAdmin } from '@/lib/auth';
 import { destroyImage } from '@/lib/cloudinary';
 import {
-  deleteBooking, getBooking, getSettings, logAudit, setBookingStatus, setDataDelivery, slotIsFree, updateBooking,
+  deleteBooking, getBooking, getSettings, logAudit, setBookingStatus, setDataDelivery, setFullDiscWaived,
+  slotIsFree, updateBooking,
 } from '@/lib/repo';
 import { parseDraft, type DraftInput } from '@/lib/validate';
+import { calc } from '@/lib/money';
+import { inr } from '@/lib/format';
 import type { DataDelivery } from '@/lib/types';
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -70,7 +73,9 @@ export async function PATCH(req: Request, { params }: Ctx) {
     const existing = await getBooking(id);
     if (!existing) return bad('That booking no longer exists.', 404);
 
-    const input = await body<{ action?: string; data?: DataDelivery | null }>(req);
+    const input = await body<{ action?: string; data?: DataDelivery | null; waived?: unknown }>(req);
+    // What the full-payment discount is worth right now, for the audit trail.
+    const discWas = calc(existing).off;
 
     if (input.action === 'cancel') {
       await setBookingStatus(id, 'cancelled');
@@ -90,25 +95,30 @@ export async function PATCH(req: Request, { params }: Ctx) {
         }
         await setDataDelivery(id, { date, link: physical ? '' : link, physical });
       }
+    } else if (input.action === 'fulldisc') {
+      // Turn the full-payment discount off, or put it back. The stored value is
+      // untouched either way, so the original amount always comes back.
+      if (typeof input.waived !== 'boolean') return bad('Say whether the discount is waived.');
+      if (!existing.fullDisc) return bad('This booking has no full-payment discount to change.');
+      await setFullDiscWaived(id, input.waived);
     } else {
       return bad('Unknown action.');
     }
 
     const updated = await getBooking(id);
-    const actionName =
-      input.action === 'cancel'
-        ? 'booking.cancelled'
-        : input.action === 'reopen'
-          ? 'booking.reopened'
-          : 'booking.data_updated';
-    const summary =
-      input.action === 'cancel'
-        ? `Cancelled booking ${id}`
-        : input.action === 'reopen'
-          ? `Reopened booking ${id}`
-          : input.data === null
-            ? `Cleared data delivery on ${id}`
-            : `Updated data delivery on ${id}`;
+    let actionName = 'booking.data_updated';
+    let summary = input.data === null ? `Cleared data delivery on ${id}` : `Updated data delivery on ${id}`;
+    if (input.action === 'cancel') {
+      actionName = 'booking.cancelled';
+      summary = `Cancelled booking ${id}`;
+    } else if (input.action === 'reopen') {
+      actionName = 'booking.reopened';
+      summary = `Reopened booking ${id}`;
+    } else if (input.action === 'fulldisc') {
+      const worth = input.waived ? discWas : updated ? calc(updated).off : discWas;
+      actionName = input.waived ? 'booking.fulldisc_waived' : 'booking.fulldisc_restored';
+      summary = `${input.waived ? 'Waived' : 'Restored'} the ${inr(worth)} full-payment discount on ${id}`;
+    }
     await logAudit({
       actorId: admin.id,
       actorName: admin.name,

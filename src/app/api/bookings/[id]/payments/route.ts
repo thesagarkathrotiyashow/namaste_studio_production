@@ -2,6 +2,7 @@ import { bad, body, fail, ok } from '@/lib/api';
 import { requireAdmin } from '@/lib/auth';
 import { addPayment, getBooking, logAudit, setBookingOption, setRejected } from '@/lib/repo';
 import { ACCT, balance, calc, confirmed } from '@/lib/money';
+import { parseTds, tdsNote } from '@/lib/tds';
 import { r2, uid } from '@/lib/format';
 import type { Acct, Booking, Payment } from '@/lib/types';
 
@@ -26,6 +27,9 @@ export async function POST(req: Request, { params }: Ctx) {
       note?: unknown;
       allowOver?: unknown;
       splits?: SplitInput[];
+      tdsPct?: unknown;
+      tdsAmount?: unknown;
+      tdsSection?: unknown;
     }>(req);
 
     const amount = r2(typeof input.amount === 'number' ? input.amount : parseFloat(String(input.amount)));
@@ -40,6 +44,12 @@ export async function POST(req: Request, { params }: Ctx) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return bad('Pick the date the money was received.');
     const [y, m, d] = date.split('-').map(Number);
     const payAt = new Date(y, m - 1, d, 12).getTime();
+
+    // Tax the client deducted at source. `amount` above stays the gross the
+    // booking is credited with, so it still settles in full; the cut is carried
+    // alongside and comes off the account total instead.
+    const tds = parseTds(input, amount);
+    if (!tds.ok) return bad(tds.error);
 
     const rawSplits = Array.isArray(input.splits) ? input.splits : [];
     const splits: { bookingId: string; amount: number; target: Booking }[] = [];
@@ -67,11 +77,14 @@ export async function POST(req: Request, { params }: Ctx) {
     const totalCombined = r2(amount + splits.reduce((sum, s) => sum + s.amount, 0));
     const groupId = splits.length ? uid('grp') : null;
     const rawNote = typeof input.note === 'string' ? input.note.trim().slice(0, 200) : '';
-    const mainNote =
-      rawNote ||
+    // The TDS breakdown is spelled out on the payment itself, so the three
+    // figures are legible on the row without opening anything.
+    const autoNote =
+      tdsNote(amount, tds.value, ACCT[method]) ??
       (splits.length
         ? `Combined ₹${totalCombined} payment across ${[id, ...splits.map((s) => s.bookingId)].join(', ')}`
         : null);
+    const mainNote = rawNote && autoNote ? `${rawNote} — ${autoNote}` : rawNote || autoNote;
 
     const payment: Payment = {
       id: uid('p'),
@@ -84,6 +97,9 @@ export async function POST(req: Request, { params }: Ctx) {
       shotId: null,
       groupId,
       note: mainNote,
+      tdsPct: tds.value.tdsPct,
+      tdsAmount: tds.value.tdsAmount,
+      tdsSection: tds.value.tdsSection,
     };
     await addPayment(id, payment, admin.id);
     await setRejected(id, false);

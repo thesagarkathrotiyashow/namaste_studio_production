@@ -2,10 +2,11 @@
    Produces multi-sheet Excel files without native dependencies or external packages. */
 
 import { deflateRawSync } from 'node:zlib';
-import { fD, fDs, fT, fTn, pdt, ROOMS } from './format';
+import { fD, fDs, fT, fTn, pdt, r2, ROOMS } from './format';
 import {
-  ACCT, balance, bookingSessions, byAcct, calc, collected, due, hrsOf, itemLabel, stText,
+  ACCT, balance, bookingSessions, byAcct, calc, collected, due, hrsOf, itemLabel, netReceived, stText, tdsHeld,
 } from './money';
+import { tdsSectionText } from './tds';
 import type { AuditLog, BackupPayload } from './types';
 
 /* ---------- minimal PKZIP writer ---------- */
@@ -255,16 +256,20 @@ export function buildBackupXlsx(payload: BackupPayload, logs: AuditLog[] = []): 
       'Date', 'Start Time', 'End Time', 'Hours', 'Rate', 'Unit',
       'Add-ons', 'Add-ons Amount', 'Editing', 'Editing Amount', 'Travel',
       'Subtotal', 'Discount', 'Promo Code', 'GST (18%)', 'Final Total',
-      'Full-Pay Discount', 'Payment Option', 'Payable Amount', 'Paid',
+      'Full-Pay Discount', 'Full-Pay Discount Waived', 'Payment Option', 'Payable Amount', 'Paid',
+      'TDS Deducted', 'Net in Accounts',
       'Received in Upsure', 'Received in Akash', 'Received in Cash',
       'Balance Due', 'Status', 'Data Shared', 'Created On',
     ],
   ];
 
+  // "Amount" is the gross credited to the booking; "Net Received" is what
+  // reached the account. They differ only when the client deducted TDS.
   const paymentRows: CellVal[][] = [
     [
       'Payment ID', 'Booking ID', 'Client Name', 'Booking Date',
-      'Amount', 'Method', 'Recorded By', 'Verified',
+      'Amount (Gross)', 'TDS %', 'TDS Section', 'TDS Amount', 'Net Received',
+      'Method', 'Recorded By', 'Verified',
       'Submitted At', 'Verified At', 'Group ID', 'Note', 'Screenshot URL',
     ],
   ];
@@ -306,9 +311,12 @@ export function buildBackupXlsx(payload: BackupPayload, logs: AuditLog[] = []): 
       b.gst ? c.gst : 0,
       c.total,
       c.off,
+      b.fullDiscWaived ? 'Yes' : '',
       b.option === 'full' ? 'Full' : b.option === 'half' ? 'Half' : '',
       due(b, c),
       collected(b),
+      tdsHeld(b),
+      netReceived(b),
       byAcct(b, 'upsure'),
       byAcct(b, 'akash'),
       byAcct(b, 'cash'),
@@ -325,6 +333,10 @@ export function buildBackupXlsx(payload: BackupPayload, logs: AuditLog[] = []): 
         b.name,
         fD(b.date),
         p.amount,
+        p.tdsPct ?? '',
+        p.tdsSection ? tdsSectionText(p.tdsSection) : '',
+        p.tdsAmount ?? '',
+        r2(p.amount - (p.tdsAmount ?? 0)),
         ACCT[p.method],
         p.by === 'admin' ? 'Staff' : 'Client',
         p.verified,

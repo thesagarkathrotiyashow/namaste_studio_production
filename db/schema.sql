@@ -62,6 +62,9 @@ create table if not exists bookings (
   updated_at    bigint
 );
 alter table bookings add column if not exists sessions jsonb;
+-- Staff can waive the full-payment discount on one booking without losing what
+-- it was worth: full_disc keeps the frozen value, this flag turns it off.
+alter table bookings add column if not exists full_disc_waived boolean not null default false;
 create index if not exists bookings_link_idx on bookings (link);
 create index if not exists bookings_date_idx on bookings (date);
 create index if not exists bookings_room_date_idx on bookings (room, date);
@@ -84,6 +87,13 @@ create table if not exists payments (
 );
 alter table payments add column if not exists group_id text;
 alter table payments add column if not exists note text;
+-- Tax the client deducted at source. `amount` stays the gross the booking is
+-- credited with; tds_amount is what the client held back, so the money that
+-- actually reached the account is amount - tds_amount. Null on every payment
+-- where nothing was deducted, which is all of them before this column existed.
+alter table payments add column if not exists tds_pct double precision;
+alter table payments add column if not exists tds_amount double precision;
+alter table payments add column if not exists tds_section text;
 create index if not exists payments_booking_idx on payments (booking_id);
 create index if not exists payments_unverified_idx on payments (verified) where verified = false;
 

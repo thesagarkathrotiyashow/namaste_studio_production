@@ -5,6 +5,7 @@ import {
 } from '@/lib/repo';
 import { destroyImage } from '@/lib/cloudinary';
 import { ACCT } from '@/lib/money';
+import { parseTds, tdsNote } from '@/lib/tds';
 import { r2, uid } from '@/lib/format';
 import type { Acct, Booking, Payment } from '@/lib/types';
 
@@ -26,6 +27,9 @@ export async function PATCH(req: Request, { params }: Ctx) {
       method?: unknown;
       note?: unknown;
       splits?: SplitInput[];
+      tdsPct?: unknown;
+      tdsAmount?: unknown;
+      tdsSection?: unknown;
     }>(req);
 
     if (input.action !== 'verify') return bad('Unknown action.');
@@ -43,6 +47,12 @@ export async function PATCH(req: Request, { params }: Ctx) {
         ? (input.method as Acct)
         : payment.method;
 
+    // Tax the client deducted. The verified amount stays the gross credited to
+    // the booking, so a fully-deducted payment still closes it; the cut comes
+    // off the account total instead.
+    const tds = parseTds(input, customAmount);
+    if (!tds.ok) return bad(tds.error);
+
     const rawSplits = Array.isArray(input.splits) ? input.splits : [];
     const splits: { bookingId: string; amount: number; target: Booking }[] = [];
     for (const s of rawSplits) {
@@ -58,17 +68,21 @@ export async function PATCH(req: Request, { params }: Ctx) {
     const totalCombined = r2(customAmount + splits.reduce((sum, s) => sum + s.amount, 0));
     const groupId = splits.length ? uid('grp') : null;
     const rawNote = typeof input.note === 'string' ? input.note.trim().slice(0, 200) : '';
-    const mainNote =
-      rawNote ||
+    const autoNote =
+      tdsNote(customAmount, tds.value, ACCT[method]) ??
       (splits.length
         ? `Combined ₹${totalCombined} transfer across ${[id, ...splits.map((s) => s.bookingId)].join(', ')}`
         : null);
+    const mainNote = rawNote && autoNote ? `${rawNote} — ${autoNote}` : rawNote || autoNote;
 
     await verifyPayment(id, pid, admin.id, {
       amount: customAmount,
       method,
       note: mainNote,
       groupId,
+      tdsPct: tds.value.tdsPct,
+      tdsAmount: tds.value.tdsAmount,
+      tdsSection: tds.value.tdsSection,
     });
     await setRejected(id, false);
     const updatedMain = (await getBooking(id))!;

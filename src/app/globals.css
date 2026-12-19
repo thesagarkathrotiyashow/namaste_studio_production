@@ -204,6 +204,50 @@ input[type=checkbox]{width:20px;height:20px;min-height:0;accent-color:var(--ink)
 .splitbox{border:1px solid var(--line);border-radius:12px;padding:12px;margin:8px 0;background:#fff}
 .splitrow{display:grid;grid-template-columns:minmax(0,1fr) 120px;gap:8px;align-items:center;margin-top:6px}
 .splitrow input[type=number]{min-height:40px;padding:6px 10px}
+/* full-payment discount switch */
+.fdsw{display:flex;align-items:center;justify-content:space-between;gap:14px;border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:12px;background:#fafaf8}
+.fdsw .hint{margin-top:2px}
+.sw{flex:none;width:52px;height:30px;border-radius:999px;border:1px solid var(--line);background:#e7e7e2;padding:3px;cursor:pointer;transition:background .15s}
+.sw span{display:block;width:22px;height:22px;border-radius:999px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .15s}
+.sw.on{background:var(--ink);border-color:var(--ink)}
+.sw.on span{transform:translateX(22px)}
+.sw:disabled{opacity:.5;cursor:default}
+.sw:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+/* TDS on a payment */
+.tdsbox{border:1px solid var(--line);border-radius:12px;padding:12px;margin:10px 0;background:#fafaf8}
+.tdsbox>label{display:block;font-size:14px;font-weight:600;margin-bottom:6px}
+.tdsbox select{width:100%;min-height:44px}
+.tdsrow{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+.tdsrow label{display:grid;gap:4px}
+.tdsrow label span{font-size:13px;color:var(--muted)}
+.tdsrow input{min-height:44px;padding:6px 10px;width:100%}
+.tdscalc{display:grid;gap:6px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.tdscalc>div{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.tdscalc small{font-size:13px;color:var(--muted)}
+.tdscalc b{font-variant-numeric:tabular-nums}
+.tdscalc>div:last-of-type b{font-size:16px}
+/* pending payments for one client */
+.cdwrap{position:fixed;inset:0;z-index:60;display:grid;place-items:center;padding:16px}
+.cdback{position:absolute;inset:0;background:rgba(20,20,18,.45)}
+.cdpanel{position:relative;width:min(640px,100%);max-height:min(86vh,900px);overflow:auto;background:#fff;border:1px solid var(--line);border-radius:18px;padding:20px;box-shadow:0 18px 50px rgba(0,0,0,.25)}
+.cdhead{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px}
+.cdhead h3{margin:0}
+.cdhead .hint{margin-top:2px}
+.cdempty{padding:12px 0}
+.cdsum{display:flex;justify-content:space-between;gap:10px;border:1px solid var(--line);border-radius:12px;padding:12px;background:#fafaf8}
+.cdsum span{display:flex;align-items:baseline;justify-content:space-between;gap:10px;width:100%}
+.cdsum small{font-size:13px;color:var(--muted)}
+.cdsum b{font-size:18px;font-variant-numeric:tabular-nums}
+.cdlist{display:grid;gap:12px;margin-top:12px}
+.cdrow{border:1px solid var(--line);border-radius:12px;padding:12px}
+.cdmain{display:grid;gap:6px;margin-bottom:8px}
+.cdslots{display:grid;gap:2px;font-size:14px}
+.cdmoney{margin:0 0 10px}
+.cdfoot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+.cdfoot small{display:block;font-size:13px;color:var(--muted)}
+.cdfoot b{font-size:18px;font-variant-numeric:tabular-nums}
+.nameb{font-weight:500;text-underline-offset:3px;min-height:0;padding:0}
+@media (max-width:560px){.tdsrow{grid-template-columns:1fr}.cdpanel{padding:16px;border-radius:14px}}
 .drop{position:relative;display:grid;place-items:center;gap:6px;border:2px dashed #cfcfca;border-radius:14px;padding:24px;text-align:center;cursor:pointer;background:#fff;margin-top:8px}
 .drop:focus-within{outline:2px solid var(--ink);outline-offset:2px}
 .drop img{max-height:240px;max-width:100%;border-radius:8px}

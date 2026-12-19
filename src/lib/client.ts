@@ -75,6 +75,10 @@ export const deleteBookingPermanently = (id: string) =>
 export const saveDataDelivery = (id: string, data: DataDelivery | null) =>
   send('/bookings/' + id, 'PATCH', { action: 'data', data }) as Promise<{ booking: Booking }>;
 
+/** Turn the full-payment discount off for one booking, or put it back. */
+export const setFullDisc = (id: string, waived: boolean) =>
+  send('/bookings/' + id, 'PATCH', { action: 'fulldisc', waived }) as Promise<{ booking: Booking }>;
+
 export const recordPayment = (
   id: string,
   payload: {
@@ -85,6 +89,10 @@ export const recordPayment = (
     note?: string;
     allowOver?: boolean;
     splits?: { bookingId: string; amount: number }[];
+    /** `amount` above stays the gross; this is what the client held back. */
+    tdsPct?: number;
+    tdsAmount?: number;
+    tdsSection?: string;
   },
 ) => send(`/bookings/${id}/payments`, 'POST', payload) as Promise<{ booking: Booking; updatedBookings?: Booking[]; paymentId: string }>;
 
@@ -96,6 +104,9 @@ export const verifyPayment = (
     method?: string;
     note?: string;
     splits?: { bookingId: string; amount: number }[];
+    tdsPct?: number;
+    tdsAmount?: number;
+    tdsSection?: string;
   },
 ) =>
   send(`/bookings/${id}/payments/${pid}`, 'PATCH', {
