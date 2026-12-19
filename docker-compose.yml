@@ -1,0 +1,36 @@
+# The local demo database. Nothing production ever touches this file.
+#
+#   npm run db:up        start it
+#   npm run db:migrate   create the tables
+#   npm run db:demo      create the demo login and the demo bookings
+#   npm run db:down      stop it (the data survives)
+#   npm run db:nuke      stop it and throw the data away
+#
+# Port 5434 on purpose: 5432 and 5433 are taken by the Postgres services
+# installed on this machine, and this must not collide with either.
+#
+# The password comes from DEMO_DB_PASSWORD in .env.local, which is gitignored,
+# so no credential lives in this committed file. It guards a throwaway database
+# of invented bookings that listens on localhost only.
+
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: nps-demo-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: nps_demo
+      POSTGRES_PASSWORD: ${DEMO_DB_PASSWORD:?set DEMO_DB_PASSWORD in .env.local}
+      POSTGRES_DB: namastestudio_demo
+    ports:
+      - '127.0.0.1:5434:5432'
+    volumes:
+      - nps-demo-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U nps_demo -d namastestudio_demo']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  nps-demo-data:

@@ -68,12 +68,13 @@ export async function PATCH(req: Request, { params }: Ctx) {
     const totalCombined = r2(customAmount + splits.reduce((sum, s) => sum + s.amount, 0));
     const groupId = splits.length ? uid('grp') : null;
     const rawNote = typeof input.note === 'string' ? input.note.trim().slice(0, 200) : '';
-    const autoNote =
-      tdsNote(customAmount, tds.value, ACCT[method]) ??
-      (splits.length
-        ? `Combined ₹${totalCombined} transfer across ${[id, ...splits.map((s) => s.bookingId)].join(', ')}`
-        : null);
+    const autoNote = splits.length
+      ? `Combined ₹${totalCombined} transfer across ${[id, ...splits.map((s) => s.bookingId)].join(', ')}`
+      : null;
     const mainNote = rawNote && autoNote ? `${rawNote} — ${autoNote}` : rawNote || autoNote;
+    // Kept out of the payment note on purpose; the row renders it from the TDS
+    // columns. The audit log gets the breakdown in words.
+    const tdsText = tdsNote(customAmount, tds.value, ACCT[method]);
 
     await verifyPayment(id, pid, admin.id, {
       amount: customAmount,
@@ -94,7 +95,8 @@ export async function PATCH(req: Request, { params }: Ctx) {
       action: 'payment.verified',
       entityType: 'booking',
       entityId: id,
-      summary: `Verified ₹${customAmount} (${ACCT[method]}) on ${id}${mainNote ? ` — ${mainNote}` : ''}`,
+      summary: `Verified ₹${customAmount} (${ACCT[method]}) on ${id}` +
+        [mainNote, tdsText].filter(Boolean).map((t) => ` — ${t}`).join(''),
       beforeData: payment,
       afterData: { amount: customAmount, method, note: mainNote, groupId },
     });

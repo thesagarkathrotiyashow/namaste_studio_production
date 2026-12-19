@@ -77,14 +77,15 @@ export async function POST(req: Request, { params }: Ctx) {
     const totalCombined = r2(amount + splits.reduce((sum, s) => sum + s.amount, 0));
     const groupId = splits.length ? uid('grp') : null;
     const rawNote = typeof input.note === 'string' ? input.note.trim().slice(0, 200) : '';
-    // The TDS breakdown is spelled out on the payment itself, so the three
-    // figures are legible on the row without opening anything.
-    const autoNote =
-      tdsNote(amount, tds.value, ACCT[method]) ??
-      (splits.length
-        ? `Combined ₹${totalCombined} payment across ${[id, ...splits.map((s) => s.bookingId)].join(', ')}`
-        : null);
+    const autoNote = splits.length
+      ? `Combined ₹${totalCombined} payment across ${[id, ...splits.map((s) => s.bookingId)].join(', ')}`
+      : null;
     const mainNote = rawNote && autoNote ? `${rawNote} — ${autoNote}` : rawNote || autoNote;
+    // The TDS breakdown is not written onto the payment: the row, the drawer
+    // totals and the Excel columns all render it from tds_pct/tds_amount, and
+    // repeating it in the note printed the same three figures twice. The audit
+    // log is prose, so it carries the breakdown in full.
+    const tdsText = tdsNote(amount, tds.value, ACCT[method]);
 
     const payment: Payment = {
       id: uid('p'),
@@ -112,7 +113,8 @@ export async function POST(req: Request, { params }: Ctx) {
       action: 'payment.recorded',
       entityType: 'booking',
       entityId: id,
-      summary: `Recorded ₹${amount} (${ACCT[method]}) on ${id}${mainNote ? ` — ${mainNote}` : ''}`,
+      summary: `Recorded ₹${amount} (${ACCT[method]}) on ${id}` +
+        [mainNote, tdsText].filter(Boolean).map((t) => ` — ${t}`).join(''),
       afterData: payment,
     });
 

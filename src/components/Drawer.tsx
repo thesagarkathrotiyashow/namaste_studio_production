@@ -49,8 +49,11 @@ function useArm() {
 
    Staff-side only: none of this is ever sent to a client. */
 
-export type TdsForm = { section: string; pct: string; amt: string };
-export const EMPTY_TDS: TdsForm = { section: '', pct: '', amt: '' };
+/** `auto` is true while the amount is still the percentage's own answer. Typing
+    in the amount box clears it, and from then on the typed figure is left
+    alone -- including when the payment amount above changes. */
+export type TdsForm = { section: string; pct: string; amt: string; auto: boolean };
+export const EMPTY_TDS: TdsForm = { section: '', pct: '', amt: '', auto: true };
 
 function TdsBox({
   gross, acct, value, onChange, idp, settles,
@@ -66,26 +69,30 @@ function TdsBox({
   const net = r2(gross - amt);
   const bad = value.section !== '' && amt > 0 && amt >= gross;
 
+  const fromPct = (pct: string) => {
+    const n = parseFloat(pct);
+    return Number.isFinite(n) && gross > 0 ? String(r2((gross * n) / 100)) : null;
+  };
+
   const pickSection = (code: string) => {
     if (!code) { onChange(EMPTY_TDS); return; }
     const slab = tdsSlab(code);
-    const pct = slab?.pct ?? null;
-    onChange({
-      section: code,
-      pct: pct === null ? value.pct : String(pct),
-      // Derive the amount from the slab; staff can still type over it.
-      amt: pct === null || !(gross > 0) ? value.amt : String(r2((gross * pct) / 100)),
-    });
+    const pct = slab?.pct === null || slab?.pct === undefined ? value.pct : String(slab.pct);
+    // Derive the amount from the slab; staff can still type over it.
+    onChange({ section: code, pct, amt: fromPct(pct) ?? value.amt, auto: true });
   };
 
-  const typePct = (p: string) => {
-    const n = parseFloat(p);
-    onChange({
-      ...value,
-      pct: p,
-      amt: Number.isFinite(n) && gross > 0 ? String(r2((gross * n) / 100)) : value.amt,
-    });
-  };
+  const typePct = (p: string) => onChange({ ...value, pct: p, amt: fromPct(p) ?? value.amt, auto: true });
+
+  // The payment amount above can change after a slab was picked. While the
+  // amount here is still the percentage's own answer, follow it; once staff
+  // have typed their own figure, leave it exactly as they left it.
+  useEffect(() => {
+    if (!value.section || !value.auto) return;
+    const next = fromPct(value.pct);
+    if (next !== null && next !== value.amt) onChange({ ...value, amt: next });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gross]);
 
   return (
     <div className="tdsbox">
@@ -116,7 +123,7 @@ function TdsBox({
               <span>TDS amount</span>
               <input
                 type="number" min="0" step="0.01" inputMode="decimal"
-                value={value.amt} onChange={(e) => onChange({ ...value, amt: e.target.value })}
+                value={value.amt} onChange={(e) => onChange({ ...value, amt: e.target.value, auto: false })}
               />
             </label>
           </div>
@@ -188,7 +195,8 @@ export default function Drawer({
       setVSplits({});
       setVTds(
         vp.tdsAmount
-          ? { section: vp.tdsSection ?? 'custom', pct: String(vp.tdsPct ?? ''), amt: String(vp.tdsAmount) }
+          // A saved cut is whatever was saved: never recomputed underneath staff.
+          ? { section: vp.tdsSection ?? 'custom', pct: String(vp.tdsPct ?? ''), amt: String(vp.tdsAmount), auto: false }
           : EMPTY_TDS,
       );
       setVErr('');

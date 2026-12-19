@@ -9,7 +9,12 @@
     "lint": "next lint",
     "db:migrate": "node scripts/migrate.mjs",
     "db:seed": "node scripts/seed.mjs",
-    "mail:test": "node scripts/mail-test.mjs"
+    "mail:test": "node scripts/mail-test.mjs",
+    "db:demo": "node scripts/seed-demo.mjs",
+    "db:up": "docker compose --env-file .env.local up -d --wait",
+    "db:down": "docker compose --env-file .env.local down",
+    "db:nuke": "docker compose --env-file .env.local down -v",
+    "db:psql": "docker compose --env-file .env.local exec db psql -U nps_demo -d namastestudio_demo"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.0.1",
@@ -23,9 +28,11 @@
   "devDependencies": {
     "@types/node": "^22.10.2",
     "@types/nodemailer": "^8.0.2",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
     "dotenv": "^16.4.7",
+    "pg": "^8.23.1",
     "typescript": "^5.7.2"
   },
   "overrides": {

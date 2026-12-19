@@ -4,14 +4,8 @@
    Set these in .env.local first:
      SEED_SUPER_ADMIN_NAME, SEED_SUPER_ADMIN_EMAIL, SEED_SUPER_ADMIN_PASSWORD */
 import { randomBytes } from 'node:crypto';
-import './env.mjs';
-import { neon } from '@neondatabase/serverless';
 import bcrypt from 'bcryptjs';
-
-if (!process.env.DATABASE_URL) {
-  console.error('DATABASE_URL is not set. Add it to .env.local.');
-  process.exit(1);
-}
+import { confirmRemoteDb, dbHost, isLocalDb, sql as client } from './db.mjs';
 
 const name = process.env.SEED_SUPER_ADMIN_NAME || 'Super Admin';
 const email = (process.env.SEED_SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
@@ -26,7 +20,10 @@ if (password.length < 10) {
   process.exit(1);
 }
 
-const sql = neon(process.env.DATABASE_URL);
+console.log(`Database: ${dbHost()}${isLocalDb() ? ' (local)' : ' (REMOTE)'}`);
+confirmRemoteDb('db:seed');
+
+const sql = client();
 
 const existing = await sql`select id, role from admins where lower(email) = ${email}`;
 if (existing.length) {
@@ -49,3 +46,4 @@ if (existing.length) {
 console.log('\nDone. Sign in at ' + (process.env.NEXT_PUBLIC_ADMIN_PATH || '/xyz') + '/login');
 console.log('A super admin signs in with the code emailed to them, not this password.');
 console.log('The password is only the way back in if the mailbox is ever not set up.');
+await sql.end();

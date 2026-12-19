@@ -2,17 +2,15 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import './env.mjs';
-import { neon } from '@neondatabase/serverless';
+import { confirmRemoteDb, dbHost, isLocalDb, sql } from './db.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-if (!process.env.DATABASE_URL) {
-  console.error('\nDATABASE_URL is not set.\nPaste your Neon connection string into .env.local, then run this again.\n');
-  process.exit(1);
-}
+// Say which database is about to change, and make a remote one deliberate.
+console.log(`Database: ${dbHost()}${isLocalDb() ? ' (local)' : ' (REMOTE)'}`);
+confirmRemoteDb('db:migrate');
 
-const sql = neon(process.env.DATABASE_URL);
+const db = sql();
 const schema = readFileSync(join(here, '..', 'db', 'schema.sql'), 'utf8');
 
 // Drop the comment lines first, then split on semicolons at the end of a line.
@@ -28,10 +26,11 @@ const statements = schema
 console.log(`Running ${statements.length} statements...`);
 for (const s of statements) {
   try {
-    await sql.query(s);
+    await db.query(s);
   } catch (e) {
     console.error('\nFailed on:\n' + s.slice(0, 200) + '\n');
     throw e;
   }
 }
 console.log('Database is ready.');
+await db.end();
